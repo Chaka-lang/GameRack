@@ -119,7 +119,7 @@ class MainActivity : Activity() {
     private fun createInterface() {
 
         val root = column().apply {
-            setBackgroundColor(background)
+            setBackgroundColor(this@MainActivity.background)
         }
 
         root.setOnApplyWindowInsetsListener { view, insets ->
@@ -439,7 +439,7 @@ class MainActivity : Activity() {
 
                 val heart = label("♥", 17f, accent).apply {
                     gravity = Gravity.CENTER
-                    background = rounded(background, 20)
+                    background = rounded(this@MainActivity.background, 20)
                 }
 
                 card.addView(
@@ -618,7 +618,7 @@ class MainActivity : Activity() {
             launchGame(game)
         }.apply {
             background = rounded(accent)
-            setTextColor(background)
+            setTextColor(this@MainActivity.background)
         }
 
         buttons.addView(
@@ -754,7 +754,7 @@ class MainActivity : Activity() {
         }
 
         content.addView(
-            label("Game title", 3f, accent)
+            label("Game title", 13f, accent)
         )
 
         content.addView(titleInput)
