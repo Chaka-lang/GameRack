@@ -16,6 +16,7 @@ import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
 import android.text.Editable
+import android.text.InputFilter
 import android.text.TextUtils
 import android.text.TextWatcher
 import android.util.TypedValue
@@ -52,8 +53,48 @@ class MainActivity : Activity() {
     private val secondary = Color.parseColor("#959F97")
     private val muted = Color.parseColor("#28332B")
 
-    private val platformTabs = listOf(
-        "All", "Android", "PSP", "PS2", "PS1", "GBA", "NDS", "Switch"
+    private val maxCustomPlatformLength = 16
+
+    private val knownPlatformOrder = listOf(
+        "Android", "NDS", "3DS", "GBA", "GBC", "GB",
+        "PSP", "PS1", "PS2", "PS Vita",
+        "Switch", "Wii", "GameCube", "N64", "SNES",
+        "Dreamcast", "PC"
+    )
+
+    private val platformAliases = mapOf(
+        "android" to "Android",
+        "native android" to "Android",
+        "ds" to "NDS",
+        "nds" to "NDS",
+        "nintendo ds" to "NDS",
+        "3ds" to "3DS",
+        "nintendo 3ds" to "3DS",
+        "gba" to "GBA",
+        "gbc" to "GBC",
+        "gb" to "GB",
+        "psp" to "PSP",
+        "ps1" to "PS1",
+        "psx" to "PS1",
+        "psone" to "PS1",
+        "ps2" to "PS2",
+        "vita" to "PS Vita",
+        "psvita" to "PS Vita",
+        "ps vita" to "PS Vita",
+        "switch" to "Switch",
+        "nsw" to "Switch",
+        "nintendo switch" to "Switch",
+        "wii" to "Wii",
+        "gc" to "GameCube",
+        "gamecube" to "GameCube",
+        "n64" to "N64",
+        "snes" to "SNES",
+        "sfc" to "SNES",
+        "dreamcast" to "Dreamcast",
+        "dc" to "Dreamcast",
+        "pc" to "PC",
+        "windows" to "PC",
+        "winlator" to "PC"
     )
 
     private lateinit var prefs: SharedPreferences
@@ -62,6 +103,7 @@ class MainActivity : Activity() {
     private lateinit var searchInput: EditText
     private lateinit var searchButton: ImageView
     private lateinit var platformScroll: HorizontalScrollView
+    private lateinit var platformStrip: LinearLayout
     private lateinit var platformMore: ImageView
     private lateinit var grid: GridView
     private lateinit var counter: TextView
@@ -72,11 +114,12 @@ class MainActivity : Activity() {
 
     private val tabLabels = mutableMapOf<String, TextView>()
     private val tabIndicators = mutableMapOf<String, View>()
+    private var renderedTabs: List<String> = emptyList()
 
     private val executor = Executors.newSingleThreadExecutor()
 
     private var favoritesOnly = false
-    private var selectedPlatform = "All"
+    private var selectedPlatform = "Android"
     private var searchQuery = ""
     private var isSearchActive = false
     private var sortMode = SortMode.NAME_ASC
@@ -115,6 +158,39 @@ class MainActivity : Activity() {
         loadGames()
         createInterface()
         refreshLibrary()
+    }
+
+    private fun normalizePlatform(raw: String): String {
+        val cleaned = raw.trim().replace(Regex("\\s+"), " ")
+        if (cleaned.isEmpty()) return "Android"
+        platformAliases[cleaned.lowercase()]?.let { return it }
+        val limited = if (cleaned.length > maxCustomPlatformLength) {
+            cleaned.substring(0, maxCustomPlatformLength).trim()
+        } else {
+            cleaned
+        }
+        return limited.ifEmpty { "Android" }
+    }
+
+    private fun computeActiveTabs(): List<String> {
+        val nonAndroid = games
+            .map { normalizePlatform(it.platform) }
+            .filter { !it.equals("Android", ignoreCase = true) }
+            .distinctBy { it.lowercase() }
+            .sortedWith(
+                compareBy<String> { name ->
+                    val idx = knownPlatformOrder.indexOfFirst {
+                        it.equals(name, ignoreCase = true)
+                    }
+                    if (idx == -1) Int.MAX_VALUE else idx
+                }.thenBy { it.lowercase() }
+            )
+
+        return if (nonAndroid.isEmpty()) {
+            listOf("Android")
+        } else {
+            listOf("All", "Android") + nonAndroid
+        }
     }
 
     private fun dp(value: Int): Int {
@@ -485,7 +561,7 @@ class MainActivity : Activity() {
 
         root.addView(header)
 
-        // Baris 2: Horizontally scrollable platform tabs
+        // Baris 2: Dynamic platform tabs (Android default; platform lain muncul saat ada datanya)
         val platformBar = row().apply {
             setPadding(dp(16), dp(2), dp(8), dp(0))
         }
@@ -493,55 +569,11 @@ class MainActivity : Activity() {
         platformScroll = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
             overScrollMode = View.OVER_SCROLL_NEVER
+            isHorizontalFadingEdgeEnabled = true
+            setFadingEdgeLength(dp(20))
         }
 
-        val platformStrip = row()
-        tabLabels.clear()
-        tabIndicators.clear()
-
-        platformTabs.forEachIndexed { index, tabName ->
-            val tabView = column().apply {
-                gravity = Gravity.CENTER_HORIZONTAL
-                setPadding(dp(2), dp(4), dp(2), dp(2))
-                setOnClickListener {
-                    if (selectedPlatform != tabName) {
-                        selectedPlatform = tabName
-                        updatePlatformTabs()
-                        refreshLibrary()
-                    }
-                }
-            }
-
-            val textView = label(tabName, 14f, secondary, false)
-            val indicator = View(this).apply {
-                setBackgroundColor(Color.TRANSPARENT)
-            }
-
-            tabView.addView(textView)
-            tabView.addView(
-                indicator,
-                LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    dp(2)
-                ).apply {
-                    topMargin = dp(3)
-                }
-            )
-
-            platformStrip.addView(
-                tabView,
-                LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply {
-                    marginEnd = if (index == platformTabs.lastIndex) 0 else dp(18)
-                }
-            )
-
-            tabLabels[tabName] = textView
-            tabIndicators[tabName] = indicator
-        }
-
+        platformStrip = row()
         platformScroll.addView(platformStrip)
 
         platformMore = iconButton(
@@ -552,10 +584,16 @@ class MainActivity : Activity() {
             paddingDp = 6
         ) {
             platformScroll.smoothScrollBy(dp(120), 0)
+        }.apply {
+            visibility = View.GONE
         }
 
         platformScroll.setOnScrollChangeListener { _, _, _, _, _ ->
             updatePlatformScrollHint()
+        }
+
+        platformScroll.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            platformScroll.post { updatePlatformScrollHint() }
         }
 
         platformBar.addView(
@@ -569,8 +607,6 @@ class MainActivity : Activity() {
         platformBar.addView(platformMore)
 
         root.addView(platformBar)
-        updatePlatformTabs()
-        platformScroll.post { updatePlatformScrollHint() }
 
         // Baris 3: Game count + Sort + Grid customization
         val metaRow = row().apply {
@@ -693,8 +729,65 @@ class MainActivity : Activity() {
         root.requestApplyInsets()
     }
 
+    private fun rebuildPlatformTabs(activeTabs: List<String>) {
+        renderedTabs = activeTabs
+        platformStrip.removeAllViews()
+        tabLabels.clear()
+        tabIndicators.clear()
+
+        activeTabs.forEachIndexed { index, tabName ->
+            val tabView = column().apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                setPadding(dp(2), dp(4), dp(2), dp(2))
+                setOnClickListener {
+                    if (!selectedPlatform.equals(tabName, ignoreCase = true)) {
+                        selectedPlatform = tabName
+                        updatePlatformTabs()
+                        refreshLibrary()
+                    }
+                }
+            }
+
+            val textView = label(tabName, 14f, secondary, false)
+            val indicator = View(this).apply {
+                setBackgroundColor(Color.TRANSPARENT)
+            }
+
+            tabView.addView(textView)
+            tabView.addView(
+                indicator,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    dp(2)
+                ).apply {
+                    topMargin = dp(3)
+                }
+            )
+
+            platformStrip.addView(
+                tabView,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    marginEnd = if (index == activeTabs.lastIndex) dp(6) else dp(18)
+                }
+            )
+
+            tabLabels[tabName] = textView
+            tabIndicators[tabName] = indicator
+        }
+
+        platformScroll.post {
+            if (!platformScroll.canScrollHorizontally(1)) {
+                platformScroll.scrollTo(0, 0)
+            }
+            updatePlatformScrollHint()
+        }
+    }
+
     private fun updatePlatformTabs() {
-        platformTabs.forEach { tabName ->
+        renderedTabs.forEach { tabName ->
             val selected = tabName.equals(selectedPlatform, ignoreCase = true)
             tabLabels[tabName]?.apply {
                 setTextColor(if (selected) primary else secondary)
@@ -707,10 +800,13 @@ class MainActivity : Activity() {
     }
 
     private fun updatePlatformScrollHint() {
-        platformMore.visibility = if (platformScroll.canScrollHorizontally(1)) {
+        val target = if (platformScroll.canScrollHorizontally(1)) {
             View.VISIBLE
         } else {
-            View.INVISIBLE
+            View.GONE
+        }
+        if (platformMore.visibility != target) {
+            platformMore.visibility = target
         }
     }
 
@@ -822,12 +918,22 @@ class MainActivity : Activity() {
 
     private fun refreshLibrary() {
 
+        val activeTabs = computeActiveTabs()
+        selectedPlatform = activeTabs.firstOrNull {
+            it.equals(selectedPlatform, ignoreCase = true)
+        } ?: activeTabs.first()
+
+        if (activeTabs != renderedTabs) {
+            rebuildPlatformTabs(activeTabs)
+        }
+        updatePlatformTabs()
+
         val query = searchQuery.trim()
 
         val filtered = games.withIndex().filter { (_, game) ->
             val matchesFavorite = !favoritesOnly || game.favorite
             val matchesPlatform = selectedPlatform == "All" ||
-                game.platform.equals(selectedPlatform, ignoreCase = true)
+                normalizePlatform(game.platform).equals(selectedPlatform, ignoreCase = true)
             val matchesSearch = query.isEmpty() ||
                 game.title.contains(query, ignoreCase = true) ||
                 game.description.contains(query, ignoreCase = true)
@@ -877,7 +983,7 @@ class MainActivity : Activity() {
                 "No favorites yet.\n\nFavorite a game to see it here."
 
             selectedPlatform != "All" ->
-                "No $selectedPlatform games yet.\n\nEdit a game to change its platform."
+                "No $selectedPlatform games yet.\n\nTap + to add a game or edit a game to change its platform."
 
             else ->
                 "Your rack is empty.\n\nTap + to import your first game."
@@ -1145,8 +1251,11 @@ class MainActivity : Activity() {
                             }
 
                             favoritesOnly = false
-                            selectedPlatform = "All"
-                            updatePlatformTabs()
+                            selectedPlatform = if (computeActiveTabs().contains("All")) {
+                                "All"
+                            } else {
+                                "Android"
+                            }
                             saveGames()
 
                             if (isSearchActive) {
@@ -1211,7 +1320,7 @@ class MainActivity : Activity() {
         )
 
         content.addView(
-            label(game.platform, 14f, accent)
+            label(normalizePlatform(game.platform), 14f, accent)
         )
 
         lateinit var dialog: AlertDialog
@@ -1336,6 +1445,36 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun showCustomPlatformDialog(
+        initial: String,
+        onChosen: (String) -> Unit
+    ) {
+        val wrapper = column().apply {
+            setPadding(dp(22), dp(10), dp(22), dp(4))
+        }
+        val input = EditText(this).apply {
+            hint = "e.g. PS3, Arcade, J2ME"
+            if (!initial.equals("Android", ignoreCase = true)) {
+                setText(initial)
+                setSelection(text.length)
+            }
+            setTextColor(primary)
+            setHintTextColor(secondary)
+            isSingleLine = true
+            filters = arrayOf(InputFilter.LengthFilter(maxCustomPlatformLength))
+        }
+        wrapper.addView(input)
+
+        AlertDialog.Builder(this)
+            .setTitle("Custom platform")
+            .setView(wrapper)
+            .setPositiveButton("Use") { _, _ ->
+                onChosen(normalizePlatform(input.text.toString()))
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
     private fun editGame(game: Game) {
 
         val content = column().apply {
@@ -1350,8 +1489,15 @@ class MainActivity : Activity() {
             isSingleLine = true
         }
 
-        var chosenPlatform = game.platform
-        val platformOptions = platformTabs.filter { it != "All" }.toTypedArray()
+        var chosenPlatform = normalizePlatform(game.platform)
+        val existingPlatforms = games
+            .map { normalizePlatform(it.platform) }
+            .distinctBy { it.lowercase() }
+        val platformOptions = (
+            (knownPlatformOrder + existingPlatforms)
+                .distinctBy { it.lowercase() } +
+                "Custom platform…"
+            ).toTypedArray()
 
         val platformPicker = label("Platform: $chosenPlatform", 14f, primary, true).apply {
             background = rounded(muted, 10)
@@ -1363,9 +1509,16 @@ class MainActivity : Activity() {
                 AlertDialog.Builder(this@MainActivity)
                     .setTitle("Select platform")
                     .setSingleChoiceItems(platformOptions, currentIndex) { picker, which ->
-                        chosenPlatform = platformOptions[which]
-                        this@apply.text = "Platform: $chosenPlatform"
                         picker.dismiss()
+                        if (which == platformOptions.lastIndex) {
+                            showCustomPlatformDialog(chosenPlatform) { custom ->
+                                chosenPlatform = custom
+                                this@apply.text = "Platform: $chosenPlatform"
+                            }
+                        } else {
+                            chosenPlatform = normalizePlatform(platformOptions[which])
+                            this@apply.text = "Platform: $chosenPlatform"
+                        }
                     }
                     .setNegativeButton("Cancel", null)
                     .show()
@@ -1417,7 +1570,7 @@ class MainActivity : Activity() {
                     .trim()
                     .ifBlank { game.title }
 
-                game.platform = chosenPlatform
+                game.platform = normalizePlatform(chosenPlatform)
 
                 game.description = descriptionInput.text
                     .toString()
@@ -1454,6 +1607,10 @@ class MainActivity : Activity() {
 
     private fun openSettings() {
 
+        val activePlatforms = computeActiveTabs()
+            .filter { it != "All" }
+            .joinToString(", ")
+
         AlertDialog.Builder(this)
             .setTitle("GameRack")
             .setMessage(
@@ -1462,7 +1619,8 @@ class MainActivity : Activity() {
                     "Theme: Dark Forest\n" +
                     "Layout: Physical Case Grid\n" +
                     "Columns: $gridColumns\n" +
-                    "Sort: ${sortMode.label}\n\n" +
+                    "Sort: ${sortMode.label}\n" +
+                    "Platforms: $activePlatforms\n\n" +
                     "Games: ${games.size}\n" +
                     "Favorites: ${games.count { it.favorite }}\n\n" +
                     "More customization options are coming in future builds."
@@ -1488,7 +1646,7 @@ class MainActivity : Activity() {
                     put("title", game.title)
                     put("description", game.description)
                     put("favorite", game.favorite)
-                    put("platform", game.platform)
+                    put("platform", normalizePlatform(game.platform))
                 }
             )
         }
@@ -1518,7 +1676,7 @@ class MainActivity : Activity() {
                         title = item.getString("title"),
                         description = item.optString("description", ""),
                         favorite = item.optBoolean("favorite", false),
-                        platform = item.optString("platform", "Android")
+                        platform = normalizePlatform(item.optString("platform", "Android"))
                     )
                 )
             }
