@@ -6,33 +6,51 @@ import org.json.JSONObject
 
 class LibraryStore(context: Context) {
 
-    private val prefs = context.getSharedPreferences("gamerack", Context.MODE_PRIVATE)
+    private companion object {
+        const val PREFS_NAME = "gamerack_library"
+        const val KEY_GAMES = "games_json"
+        const val KEY_FOLDERS = "folders_json"
+        const val KEY_SORT_MODE = "sort_mode"
+        const val KEY_GRID_COLUMNS = "grid_columns"
+    }
 
-    fun loadGames(): MutableList<Game> {
+    private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    fun loadGames(): List<Game> {
+        val raw = prefs.getString(KEY_GAMES, null) ?: return emptyList()
+        if (raw.isBlank()) return emptyList()
+
+        val array = try {
+            JSONArray(raw)
+        } catch (_: Exception) {
+            return emptyList()
+        }
+
         val result = mutableListOf<Game>()
-        val raw = prefs.getString("library", "[]") ?: "[]"
-        val array = JSONArray(raw)
+        for (i in 0 until array.length()) {
+            val item = array.optJSONObject(i) ?: continue
+            val id = item.optString("id", "").trim()
+            if (id.isEmpty()) continue
 
-        for (index in 0 until array.length()) {
-            val item = array.getJSONObject(index)
-            val typeStr = item.optString("entryType", EntryType.APP.name)
-            val entryType = EntryType.entries.firstOrNull { it.name == typeStr } ?: EntryType.APP
-            val pkg = item.optString("package", "")
-            val romUri = item.optString("romUri", "")
-            val defaultId = if (entryType == EntryType.ROM) "rom:$romUri" else "app:$pkg"
-            val id = item.optString("id", defaultId).ifBlank { defaultId }
+            val typeRaw = item.optString("entryType", EntryType.APP.name)
+            val entryType = try {
+                EntryType.valueOf(typeRaw)
+            } catch (_: IllegalArgumentException) {
+                EntryType.APP
+            }
 
             result.add(
                 Game(
                     id = id,
                     entryType = entryType,
-                    packageId = pkg,
-                    title = item.getString("title"),
+                    packageId = item.optString("packageId", ""),
+                    title = item.optString("title", "Untitled"),
+                    platform = normalizePlatform(item.optString("platform", "Android")),
                     description = item.optString("description", ""),
                     favorite = item.optBoolean("favorite", false),
-                    platform = normalizePlatform(item.optString("platform", "Android")),
-                    romUri = romUri,
-                    emulatorPackage = item.optString("emulatorPackage", "")
+                    romUri = item.optString("romUri", ""),
+                    emulatorPackage = item.optString("emulatorPackage", ""),
+                    coverPath = item.optString("coverPath", "")
                 )
             )
         }
@@ -42,40 +60,43 @@ class LibraryStore(context: Context) {
     fun saveGames(games: List<Game>) {
         val array = JSONArray()
         games.forEach { game ->
-            array.put(
-                JSONObject().apply {
-                    put("id", game.id)
-                    put("entryType", game.entryType.name)
-                    put("package", game.packageId)
-                    put("title", game.title)
-                    put("description", game.description)
-                    put("favorite", game.favorite)
-                    put("platform", normalizePlatform(game.platform))
-                    put("romUri", game.romUri)
-                    put("emulatorPackage", game.emulatorPackage)
-                }
-            )
+            val obj = JSONObject().apply {
+                put("id", game.id)
+                put("entryType", game.entryType.name)
+                put("packageId", game.packageId)
+                put("title", game.title)
+                put("platform", normalizePlatform(game.platform))
+                put("description", game.description)
+                put("favorite", game.favorite)
+                put("romUri", game.romUri)
+                put("emulatorPackage", game.emulatorPackage)
+                put("coverPath", game.coverPath)
+            }
+            array.put(obj)
         }
-        prefs.edit().putString("library", array.toString()).apply()
+        prefs.edit().putString(KEY_GAMES, array.toString()).apply()
     }
 
-    fun loadFolders(): MutableList<PlatformFolder> {
-        val result = mutableListOf<PlatformFolder>()
-        val raw = prefs.getString("rom_folders", "[]") ?: "[]"
+    fun loadFolders(): List<PlatformFolder> {
+        val raw = prefs.getString(KEY_FOLDERS, null) ?: return emptyList()
+        if (raw.isBlank()) return emptyList()
+
         val array = try {
             JSONArray(raw)
         } catch (_: Exception) {
-            return result
+            return emptyList()
         }
 
-        for (index in 0 until array.length()) {
-            val item = array.optJSONObject(index) ?: continue
-            val uri = item.optString("treeUri", "")
-            if (uri.isBlank()) continue
+        val result = mutableListOf<PlatformFolder>()
+        for (i in 0 until array.length()) {
+            val item = array.optJSONObject(i) ?: continue
+            val treeUri = item.optString("treeUri", "").trim()
+            if (treeUri.isEmpty()) continue
+
             result.add(
                 PlatformFolder(
                     platform = normalizePlatform(item.optString("platform", "PSP")),
-                    treeUri = uri,
+                    treeUri = treeUri,
                     emulatorPackage = item.optString("emulatorPackage", "")
                 )
             )
@@ -86,31 +107,30 @@ class LibraryStore(context: Context) {
     fun saveFolders(folders: List<PlatformFolder>) {
         val array = JSONArray()
         folders.forEach { folder ->
-            array.put(
-                JSONObject().apply {
-                    put("platform", normalizePlatform(folder.platform))
-                    put("treeUri", folder.treeUri)
-                    put("emulatorPackage", folder.emulatorPackage)
-                }
-            )
+            val obj = JSONObject().apply {
+                put("platform", normalizePlatform(folder.platform))
+                put("treeUri", folder.treeUri)
+                put("emulatorPackage", folder.emulatorPackage)
+            }
+            array.put(obj)
         }
-        prefs.edit().putString("rom_folders", array.toString()).apply()
+        prefs.edit().putString(KEY_FOLDERS, array.toString()).apply()
     }
 
     fun loadSortMode(): SortMode {
-        val saved = prefs.getString("sort_mode", SortMode.NAME_ASC.name)
-        return SortMode.entries.firstOrNull { it.name == saved } ?: SortMode.NAME_ASC
+        val rawId = prefs.getInt(KEY_SORT_MODE, SortMode.NAME_ASC.id)
+        return SortMode.entries.firstOrNull { it.id == rawId } ?: SortMode.NAME_ASC
     }
 
     fun saveSortMode(mode: SortMode) {
-        prefs.edit().putString("sort_mode", mode.name).apply()
+        prefs.edit().putInt(KEY_SORT_MODE, mode.id).apply()
     }
 
     fun loadGridColumns(): Int {
-        return prefs.getInt("grid_columns", 3).coerceIn(2, 4)
+        return prefs.getInt(KEY_GRID_COLUMNS, 3).coerceIn(2, 4)
     }
 
     fun saveGridColumns(columns: Int) {
-        prefs.edit().putInt("grid_columns", columns.coerceIn(2, 4)).apply()
+        prefs.edit().putInt(KEY_GRID_COLUMNS, columns.coerceIn(2, 4)).apply()
     }
 }
