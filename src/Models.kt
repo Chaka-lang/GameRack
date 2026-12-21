@@ -129,7 +129,8 @@ data class Game(
     var favorite: Boolean = false,
     var platform: String = "Android",
     val romUri: String = "",
-    var emulatorPackage: String = ""
+    var emulatorPackage: String = "",
+    var coverPath: String = ""
 )
 
 data class PlatformFolder(
