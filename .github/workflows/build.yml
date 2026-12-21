@@ -28,12 +28,29 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install Android SDK components
+      - name: Prepare Android SDK
         run: |
-          sdkmanager "platforms;android-36" "build-tools;35.0.0"
+          echo "Checking Android SDK..."
+          echo "Android SDK location: $ANDROID_HOME"
+
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+
+          if [ ! -x "$SDKMANAGER" ]; then
+            echo "Android SDK Manager not found."
+            exit 1
+          fi
+
+          if [ ! -f "$ANDROID_HOME/platforms/android-36/android.jar" ]; then
+            echo "Installing Android API 36..."
+            "$SDKMANAGER" "platforms;android-36"
+          fi
+
+          if [ ! -d "$ANDROID_HOME/build-tools/35.0.0" ]; then
+            echo "Installing Android Build Tools..."
+            "$SDKMANAGER" "build-tools;35.0.0"
+          fi
+
+          echo "Android SDK preparation completed."
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
