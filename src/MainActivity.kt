@@ -4,7 +4,9 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.Outline
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
@@ -17,6 +19,7 @@ import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewOutlineProvider
 import android.view.WindowInsets
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
@@ -44,6 +47,7 @@ class MainActivity : Activity() {
     private companion object {
         const val REQ_PICK_ROM_FOLDER = 1001
         const val REQ_PICK_ROM_FILE = 1002
+        const val REQ_PICK_COVER_IMAGE = 1003
     }
 
     private lateinit var ui: UiKit
@@ -81,6 +85,13 @@ class MainActivity : Activity() {
     private var pendingFolderEmulator = ""
     private var pendingFilePlatform = "PSP"
     private var pendingFileEmulator = ""
+    private var pendingCoverGameId: String? = null
+
+    private var activeEditGameId: String? = null
+    private var activeEditDialog: AlertDialog? = null
+    private var activeEditCoverPreview: FrameLayout? = null
+    private var activeEditRemoveCoverBtn: TextView? = null
+    private var activeEditDescriptionInput: EditText? = null
 
     private val games = mutableListOf<Game>()
     private val visibleGames = mutableListOf<Game>()
@@ -101,6 +112,7 @@ class MainActivity : Activity() {
             pendingFolderEmulator = savedInstanceState.getString("pending_folder_emulator") ?: ""
             pendingFilePlatform = savedInstanceState.getString("pending_file_platform") ?: "PSP"
             pendingFileEmulator = savedInstanceState.getString("pending_file_emulator") ?: ""
+            pendingCoverGameId = savedInstanceState.getString("pending_cover_game_id")
         }
 
         try {
@@ -125,6 +137,7 @@ class MainActivity : Activity() {
         outState.putString("pending_folder_emulator", pendingFolderEmulator)
         outState.putString("pending_file_platform", pendingFilePlatform)
         outState.putString("pending_file_emulator", pendingFileEmulator)
+        outState.putString("pending_cover_game_id", pendingCoverGameId)
     }
 
     private fun computeActiveTabs(): List<String> {
@@ -145,6 +158,105 @@ class MainActivity : Activity() {
             listOf("Android")
         } else {
             listOf("All", "Android") + nonAndroid
+        }
+    }
+
+    private fun applyRoundedOutline(view: View, cornerDp: Int) {
+        val radiusPx = ui.dp(cornerDp).toFloat()
+        view.outlineProvider = object : ViewOutlineProvider() {
+            override fun getOutline(v: View, outline: Outline) {
+                outline.setRoundRect(0, 0, v.width, v.height, radiusPx)
+            }
+        }
+        view.clipToOutline = true
+    }
+
+    private fun buildCaseBackground(cornerDp: Int): GradientDrawable {
+        return GradientDrawable(
+            GradientDrawable.Orientation.TL_BR,
+            intArrayOf(UiColors.cardGradTop, UiColors.cardGradMid, UiColors.cardGradBot)
+        ).apply {
+            cornerRadius = ui.dp(cornerDp).toFloat()
+        }
+    }
+
+    private fun buildSpineView(widthDp: Int = 7): View {
+        return View(this).apply {
+            background = GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(
+                    Color.argb(120, 0, 0, 0),
+                    Color.argb(55, 0, 0, 0),
+                    Color.argb(46, 255, 255, 255),
+                    Color.TRANSPARENT
+                )
+            )
+            layoutParams = FrameLayout.LayoutParams(
+                ui.dp(widthDp),
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                Gravity.START
+            )
+        }
+    }
+
+    private fun buildFallbackVisual(
+        game: Game,
+        iconSizePx: Int,
+        badgeTextSize: Float
+    ): View {
+        return if (game.entryType == EntryType.ROM) {
+            ui.label(
+                normalizePlatform(game.platform),
+                badgeTextSize,
+                UiColors.accent,
+                true
+            ).apply {
+                gravity = Gravity.CENTER
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                background = ui.rounded(UiColors.muted, 10, UiColors.border, 1)
+                setPadding(ui.dp(6), ui.dp(4), ui.dp(6), ui.dp(4))
+                layoutParams = LinearLayout.LayoutParams(iconSizePx, iconSizePx)
+            }
+        } else {
+            ImageView(this).apply {
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                try {
+                    setImageDrawable(packageManager.getApplicationIcon(game.packageId))
+                } catch (_: Exception) {
+                    setImageResource(android.R.drawable.ic_menu_help)
+                }
+                layoutParams = LinearLayout.LayoutParams(iconSizePx, iconSizePx)
+            }
+        }
+    }
+
+    private fun buildFallbackCardContent(
+        game: Game,
+        cardWidthPx: Int,
+        compact: Boolean
+    ): LinearLayout {
+        return ui.column().apply {
+            gravity = Gravity.CENTER
+            val pad = if (compact) ui.dp(6) else ui.dp(8)
+            setPadding(pad + ui.dp(2), pad, pad, pad)
+
+            val iconSize = (cardWidthPx * 0.48f).toInt()
+            addView(buildFallbackVisual(game, iconSize, if (compact) 10f else 12f))
+
+            addView(
+                ui.label(
+                    game.title,
+                    if (compact) 10f else 11f,
+                    UiColors.primary,
+                    true
+                ).apply {
+                    gravity = Gravity.CENTER
+                    maxLines = 2
+                    ellipsize = TextUtils.TruncateAt.END
+                    setPadding(0, ui.dp(if (compact) 7 else 10), 0, 0)
+                }
+            )
         }
     }
 
@@ -637,8 +749,15 @@ class MainActivity : Activity() {
 
         override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
             val game = getItem(position)
+            val isNew = convertView == null
             val card = (convertView as? FrameLayout) ?: FrameLayout(this@MainActivity)
+            if (isNew) {
+                applyRoundedOutline(card, 6)
+                card.background = buildCaseBackground(6)
+                card.foreground = ui.rounded(Color.TRANSPARENT, 6, UiColors.border, 1)
+            }
             card.removeAllViews()
+            card.tag = game.id
 
             val spacingTotal = ui.dp(11) * (gridColumns - 1)
             val available = parent.width - parent.paddingLeft - parent.paddingRight - spacingTotal
@@ -649,88 +768,83 @@ class MainActivity : Activity() {
                 (width * 1.5f).toInt()
             )
 
-            card.background = GradientDrawable(
-                GradientDrawable.Orientation.TL_BR,
-                intArrayOf(UiColors.cardGradTop, UiColors.cardGradMid, UiColors.cardGradBot)
-            ).apply {
-                cornerRadius = ui.dp(6).toFloat()
-                setStroke(ui.dp(1), UiColors.border)
-            }
-
-            val center = ui.column().apply {
-                gravity = Gravity.CENTER
-                val pad = if (gridColumns >= 4) ui.dp(6) else ui.dp(8)
-                setPadding(pad + ui.dp(2), pad, pad, pad)
-            }
-
-            val iconSize = (width * 0.48f).toInt()
-            if (game.entryType == EntryType.ROM) {
-                val badge = ui.label(
-                    normalizePlatform(game.platform),
-                    if (gridColumns >= 4) 10f else 12f,
-                    UiColors.accent,
-                    true
-                ).apply {
-                    gravity = Gravity.CENTER
-                    maxLines = 1
-                    ellipsize = TextUtils.TruncateAt.END
-                    background = ui.rounded(UiColors.muted, 10, UiColors.border, 1)
-                    setPadding(ui.dp(6), ui.dp(4), ui.dp(6), ui.dp(4))
-                }
-                center.addView(badge, LinearLayout.LayoutParams(iconSize, iconSize))
+            val coverPath = game.coverPath
+            val cachedCover = if (coverPath.isNotBlank()) {
+                CoverManager.getCachedBitmap(coverPath)
             } else {
-                val icon = ImageView(this@MainActivity).apply {
-                    scaleType = ImageView.ScaleType.FIT_CENTER
-                    try {
-                        setImageDrawable(packageManager.getApplicationIcon(game.packageId))
-                    } catch (_: Exception) {
-                        setImageResource(android.R.drawable.ic_menu_help)
+                null
+            }
+
+            if (cachedCover != null) {
+                val coverView = ImageView(this@MainActivity).apply {
+                    scaleType = ImageView.ScaleType.CENTER_CROP
+                    setImageBitmap(cachedCover)
+                }
+                card.addView(
+                    coverView,
+                    FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+                )
+            } else {
+                val fallbackView = buildFallbackCardContent(
+                    game = game,
+                    cardWidthPx = width,
+                    compact = gridColumns >= 4
+                )
+                card.addView(
+                    fallbackView,
+                    FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+                )
+
+                if (coverPath.isNotBlank()) {
+                    val coverView = ImageView(this@MainActivity).apply {
+                        scaleType = ImageView.ScaleType.CENTER_CROP
+                        visibility = View.GONE
+                        tag = coverPath
+                    }
+                    card.addView(
+                        coverView,
+                        FrameLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT
+                        )
+                    )
+                    CoverManager.loadBitmapAsync(
+                        context = this@MainActivity,
+                        coverPath = coverPath,
+                        executor = executor
+                    ) { bitmap ->
+                        if (isFinishing || isDestroyed) return@loadBitmapAsync
+                        if (card.tag == game.id && coverView.tag == coverPath && bitmap != null) {
+                            coverView.setImageBitmap(bitmap)
+                            coverView.visibility = View.VISIBLE
+                            fallbackView.visibility = View.GONE
+                        }
                     }
                 }
-                center.addView(icon, LinearLayout.LayoutParams(iconSize, iconSize))
             }
 
-            center.addView(
-                ui.label(
-                    game.title,
-                    if (gridColumns >= 4) 10f else 11f,
-                    UiColors.primary,
-                    true
-                ).apply {
-                    gravity = Gravity.CENTER
-                    maxLines = 2
-                    ellipsize = TextUtils.TruncateAt.END
-                    setPadding(0, ui.dp(if (gridColumns >= 4) 7 else 10), 0, 0)
-                }
-            )
-
-            card.addView(
-                center,
-                FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.MATCH_PARENT
-                )
-            )
-
-            val spine = View(this@MainActivity).apply { setBackgroundColor(UiColors.spine) }
-            card.addView(
-                spine,
-                FrameLayout.LayoutParams(
-                    ui.dp(4),
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    Gravity.START
-                )
-            )
+            card.addView(buildSpineView(7))
 
             if (game.favorite) {
                 val heartSize = if (gridColumns >= 4) ui.dp(22) else ui.dp(28)
+                val badgeBg = if (coverPath.isNotBlank()) {
+                    Color.argb(215, 18, 22, 19)
+                } else {
+                    UiColors.background
+                }
                 val heart = ui.label(
                     "♥",
                     if (gridColumns >= 4) 13f else 17f,
                     UiColors.accent
                 ).apply {
                     gravity = Gravity.CENTER
-                    background = ui.rounded(UiColors.background, 20)
+                    background = ui.rounded(badgeBg, 20, UiColors.border, 1)
                 }
                 card.addView(
                     heart,
@@ -960,6 +1074,248 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun startCoverPicker(game: Game) {
+        pendingCoverGameId = game.id
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "image/*"
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        try {
+            @Suppress("DEPRECATION")
+            startActivityForResult(intent, REQ_PICK_COVER_IMAGE)
+        } catch (_: Exception) {
+            pendingCoverGameId = null
+            message("Image picker unavailable.")
+        }
+    }
+
+    private fun startAutoFetchDialog(game: Game, initialQuery: String) {
+        val wrapper = ui.column().apply {
+            setPadding(ui.dp(22), ui.dp(10), ui.dp(22), ui.dp(4))
+        }
+        val input = EditText(this).apply {
+            setText(initialQuery.ifBlank { game.title })
+            setSelection(text.length)
+            hint = "Game title to search online"
+            setTextColor(UiColors.primary)
+            setHintTextColor(UiColors.secondary)
+            isSingleLine = true
+        }
+        wrapper.addView(
+            ui.label("Search Steam & Wikipedia for cover + short description.", 12f, UiColors.secondary).apply {
+                setPadding(0, 0, 0, ui.dp(8))
+            }
+        )
+        wrapper.addView(input)
+
+        AlertDialog.Builder(this)
+            .setTitle("Auto-fetch online")
+            .setView(wrapper)
+            .setPositiveButton("Search") { _, _ ->
+                val query = input.text.toString().trim()
+                if (query.isEmpty()) {
+                    message("Enter a game title first.")
+                    return@setPositiveButton
+                }
+                runMetadataSearch(game, query)
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun runMetadataSearch(game: Game, query: String) {
+        val progress = AlertDialog.Builder(this)
+            .setTitle("Searching online")
+            .setMessage("Looking up \"$query\"…")
+            .setCancelable(false)
+            .show()
+
+        executor.execute {
+            val candidates = MetadataFetcher.search(query)
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                progress.dismiss()
+                if (candidates.isEmpty()) {
+                    message("No matches found for \"$query\".")
+                    return@runOnUiThread
+                }
+                showMetadataResultsDialog(game, candidates)
+            }
+        }
+    }
+
+    private fun showMetadataResultsDialog(
+        game: Game,
+        candidates: List<MetadataCandidate>
+    ) {
+        val container = ui.column().apply {
+            setPadding(ui.dp(16), ui.dp(8), ui.dp(16), ui.dp(4))
+        }
+
+        val autoFillDesc = CheckBox(this).apply {
+            text = "Auto-fill game description"
+            setTextColor(UiColors.primary)
+            isChecked = true
+        }
+
+        val noteText = if (game.description.isNotBlank()) {
+            "Tap a match to apply. Existing description will be replaced if checked."
+        } else {
+            "Tap a match to apply artwork and description together."
+        }
+
+        container.addView(autoFillDesc)
+        container.addView(
+            ui.label(noteText, 11f, UiColors.secondary).apply {
+                setPadding(ui.dp(4), 0, ui.dp(4), ui.dp(8))
+            }
+        )
+
+        val listView = ListView(this)
+        val resultAdapter = object : BaseAdapter() {
+            override fun getCount(): Int = candidates.size
+            override fun getItem(position: Int): MetadataCandidate = candidates[position]
+            override fun getItemId(position: Int): Long = position.toLong()
+
+            override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
+                val item = getItem(position)
+                val rowView = ui.column().apply {
+                    setPadding(ui.dp(8), ui.dp(10), ui.dp(8), ui.dp(10))
+                }
+                val titleRow = ui.row()
+                titleRow.addView(
+                    ui.label(item.title, 14f, UiColors.primary, true).apply {
+                        maxLines = 1
+                        ellipsize = TextUtils.TruncateAt.END
+                    },
+                    LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                )
+                titleRow.addView(
+                    ui.label(item.source.label, 11f, UiColors.accent, true).apply {
+                        background = ui.rounded(UiColors.muted, 6, UiColors.border, 1)
+                        setPadding(ui.dp(6), ui.dp(2), ui.dp(6), ui.dp(2))
+                    }
+                )
+                rowView.addView(titleRow)
+
+                val subText = when {
+                    item.source == MetadataSource.STEAM ->
+                        "Cover & short description fetched on select."
+                    item.description.isNotBlank() ->
+                        item.description
+                    else ->
+                        "No description snippet available."
+                }
+                val coverTag = if (item.coverUrls.isNotEmpty()) "Cover available" else "No cover"
+                rowView.addView(
+                    ui.label("$coverTag • $subText", 12f, UiColors.secondary).apply {
+                        maxLines = 2
+                        ellipsize = TextUtils.TruncateAt.END
+                        setPadding(0, ui.dp(4), 0, 0)
+                    }
+                )
+                return rowView
+            }
+        }
+        listView.adapter = resultAdapter
+
+        container.addView(
+            listView,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ui.dp(340))
+        )
+
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Select online match")
+            .setView(container)
+            .setNegativeButton("Cancel", null)
+            .create()
+
+        listView.setOnItemClickListener { _, _, position, _ ->
+            val chosen = candidates.getOrNull(position) ?: return@setOnItemClickListener
+            val applyDesc = autoFillDesc.isChecked
+            dialog.dismiss()
+            applyMetadataCandidate(game, chosen, applyDesc)
+        }
+
+        dialog.show()
+    }
+
+    private fun applyMetadataCandidate(
+        game: Game,
+        candidate: MetadataCandidate,
+        applyDescription: Boolean
+    ) {
+        val progress = AlertDialog.Builder(this)
+            .setTitle("Applying metadata")
+            .setMessage("Downloading cover and description…")
+            .setCancelable(false)
+            .show()
+
+        val previousCover = game.coverPath
+
+        executor.execute {
+            val resolved = MetadataFetcher.resolveCandidate(candidate)
+            val imageBytes = MetadataFetcher.downloadFirstValidImage(resolved.coverUrls)
+            val savedCover = if (imageBytes != null) {
+                CoverManager.saveCoverFromBytes(
+                    context = this,
+                    imageBytes = imageBytes,
+                    gameId = game.id,
+                    previousPath = previousCover
+                )
+            } else {
+                null
+            }
+
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                progress.dismiss()
+
+                if (games.none { it.id == game.id }) {
+                    if (savedCover != null) {
+                        CoverManager.deleteCover(this, savedCover)
+                    }
+                    return@runOnUiThread
+                }
+
+                val coverUpdated = savedCover != null
+                val descUpdated = applyDescription && resolved.description.isNotBlank()
+
+                if (savedCover != null) {
+                    game.coverPath = savedCover
+                }
+                if (descUpdated) {
+                    game.description = resolved.description
+                }
+
+                if (coverUpdated || descUpdated) {
+                    store.saveGames(games)
+                    refreshLibrary()
+
+                    if (activeEditGameId == game.id) {
+                        if (coverUpdated) {
+                            activeEditCoverPreview?.let { renderEditCoverPreview(it, game) }
+                            activeEditRemoveCoverBtn?.visibility = View.VISIBLE
+                        }
+                        if (descUpdated) {
+                            activeEditDescriptionInput?.setText(game.description)
+                        }
+                    }
+                }
+
+                val summary = when {
+                    coverUpdated && descUpdated -> "Cover & description updated."
+                    coverUpdated && applyDescription -> "Cover updated. No description found."
+                    coverUpdated -> "Cover updated."
+                    descUpdated -> "Description updated. Cover unavailable."
+                    else -> "No cover or description could be applied."
+                }
+                message(summary)
+            }
+        }
+    }
+
     private fun pickPlatform(
         dialogTitle: String,
         current: String,
@@ -1019,8 +1375,18 @@ class MainActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         @Suppress("DEPRECATION")
         super.onActivityResult(requestCode, resultCode, data)
-        if (resultCode != RESULT_OK) return
+        if (resultCode != RESULT_OK) {
+            if (requestCode == REQ_PICK_COVER_IMAGE) {
+                pendingCoverGameId = null
+            }
+            return
+        }
         val uri = data?.data ?: return
+
+        if (requestCode == REQ_PICK_COVER_IMAGE) {
+            handleCoverPicked(uri)
+            return
+        }
 
         try {
             contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -1068,6 +1434,46 @@ class MainActivity : Activity() {
                 store.saveGames(games)
                 if (isSearchActive) closeSearch() else refreshLibrary()
                 message("Added ${cleanRomTitle(displayName)}.")
+            }
+        }
+    }
+
+    private fun handleCoverPicked(uri: Uri) {
+        val targetId = pendingCoverGameId
+        pendingCoverGameId = null
+        val targetGame = targetId?.let { id -> games.firstOrNull { it.id == id } }
+        if (targetGame == null) {
+            message("Game no longer in library.")
+            return
+        }
+
+        val previousPath = targetGame.coverPath
+        executor.execute {
+            val savedPath = CoverManager.saveCover(
+                context = this,
+                sourceUri = uri,
+                gameId = targetGame.id,
+                previousPath = previousPath
+            )
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                if (savedPath == null) {
+                    message("Unable to load selected image.")
+                    return@runOnUiThread
+                }
+                if (games.none { it.id == targetGame.id }) {
+                    CoverManager.deleteCover(this, savedPath)
+                    return@runOnUiThread
+                }
+                targetGame.coverPath = savedPath
+                store.saveGames(games)
+                refreshLibrary()
+
+                if (activeEditGameId == targetGame.id) {
+                    activeEditCoverPreview?.let { renderEditCoverPreview(it, targetGame) }
+                    activeEditRemoveCoverBtn?.visibility = View.VISIBLE
+                }
+                message("Cover updated.")
             }
         }
     }
@@ -1144,28 +1550,132 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun renderEditCoverPreview(box: FrameLayout, game: Game) {
+        box.removeAllViews()
+        box.tag = game.id
+        applyRoundedOutline(box, 5)
+        box.background = buildCaseBackground(5)
+        box.foreground = ui.rounded(Color.TRANSPARENT, 5, UiColors.border, 1)
+
+        val fallbackHolder = FrameLayout(this).apply {
+            addView(
+                buildFallbackVisual(game, ui.dp(34), 10f),
+                FrameLayout.LayoutParams(ui.dp(34), ui.dp(34), Gravity.CENTER)
+            )
+        }
+
+        val coverPath = game.coverPath
+        val cached = if (coverPath.isNotBlank()) CoverManager.getCachedBitmap(coverPath) else null
+        if (cached != null) {
+            box.addView(
+                ImageView(this).apply {
+                    scaleType = ImageView.ScaleType.CENTER_CROP
+                    setImageBitmap(cached)
+                },
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+            )
+        } else {
+            box.addView(
+                fallbackHolder,
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+            )
+            if (coverPath.isNotBlank()) {
+                val img = ImageView(this).apply {
+                    scaleType = ImageView.ScaleType.CENTER_CROP
+                    visibility = View.GONE
+                    tag = coverPath
+                }
+                box.addView(
+                    img,
+                    FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+                )
+                CoverManager.loadBitmapAsync(this, coverPath, executor) { bitmap ->
+                    if (isFinishing || isDestroyed) return@loadBitmapAsync
+                    if (box.tag == game.id && img.tag == coverPath && bitmap != null) {
+                        img.setImageBitmap(bitmap)
+                        img.visibility = View.VISIBLE
+                        fallbackHolder.visibility = View.GONE
+                    }
+                }
+            }
+        }
+        box.addView(buildSpineView(4))
+    }
+
     private fun openGame(game: Game) {
         val content = ui.column().apply {
             gravity = Gravity.CENTER_HORIZONTAL
             setPadding(ui.dp(22), ui.dp(20), ui.dp(22), ui.dp(22))
         }
 
-        if (game.entryType == EntryType.ROM) {
-            val badge = ui.label(normalizePlatform(game.platform), 18f, UiColors.accent, true).apply {
-                gravity = Gravity.CENTER
-                background = ui.rounded(UiColors.muted, 16, UiColors.border, 1)
+        val mediaHost = FrameLayout(this).apply {
+            tag = game.id
+        }
+
+        fun showFallbackMedia() {
+            mediaHost.removeAllViews()
+            mediaHost.addView(
+                buildFallbackVisual(game, ui.dp(88), 18f),
+                FrameLayout.LayoutParams(ui.dp(88), ui.dp(88), Gravity.CENTER)
+            )
+        }
+
+        fun showCoverMedia(bitmap: Bitmap) {
+            mediaHost.removeAllViews()
+            val caseBox = FrameLayout(this).apply {
+                applyRoundedOutline(this, 8)
+                background = buildCaseBackground(8)
+                foreground = ui.rounded(Color.TRANSPARENT, 8, UiColors.border, 1)
+                addView(
+                    ImageView(this@MainActivity).apply {
+                        scaleType = ImageView.ScaleType.CENTER_CROP
+                        setImageBitmap(bitmap)
+                    },
+                    FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+                )
+                addView(buildSpineView(7))
             }
-            content.addView(badge, LinearLayout.LayoutParams(ui.dp(88), ui.dp(88)))
+            mediaHost.addView(
+                caseBox,
+                FrameLayout.LayoutParams(ui.dp(120), ui.dp(180), Gravity.CENTER)
+            )
+        }
+
+        val coverPath = game.coverPath
+        val cached = if (coverPath.isNotBlank()) CoverManager.getCachedBitmap(coverPath) else null
+        if (cached != null) {
+            showCoverMedia(cached)
         } else {
-            val icon = ImageView(this).apply {
-                try {
-                    setImageDrawable(packageManager.getApplicationIcon(game.packageId))
-                } catch (_: Exception) {
-                    setImageResource(android.R.drawable.ic_menu_help)
+            showFallbackMedia()
+            if (coverPath.isNotBlank()) {
+                CoverManager.loadBitmapAsync(this, coverPath, executor) { bitmap ->
+                    if (isFinishing || isDestroyed) return@loadBitmapAsync
+                    if (mediaHost.tag == game.id && mediaHost.isAttachedToWindow && bitmap != null) {
+                        showCoverMedia(bitmap)
+                    }
                 }
             }
-            content.addView(icon, LinearLayout.LayoutParams(ui.dp(88), ui.dp(88)))
         }
+
+        content.addView(
+            mediaHost,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        )
 
         content.addView(
             ui.label(game.title, 22f, UiColors.primary, true).apply {
@@ -1333,6 +1843,87 @@ class MainActivity : Activity() {
             isSingleLine = true
         }
 
+        val coverSection = ui.row().apply {
+            setPadding(0, ui.dp(4), 0, ui.dp(4))
+        }
+
+        val coverPreview = FrameLayout(this).apply {
+            layoutParams = LinearLayout.LayoutParams(ui.dp(56), ui.dp(84)).apply {
+                marginEnd = ui.dp(14)
+            }
+        }
+        renderEditCoverPreview(coverPreview, game)
+
+        val coverActions = ui.column().apply {
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+
+        val autoFetchBtn = ui.label("Auto-fetch online", 13f, UiColors.background, true).apply {
+            gravity = Gravity.CENTER
+            background = ui.rounded(UiColors.accent, 8)
+            setPadding(ui.dp(12), ui.dp(10), ui.dp(12), ui.dp(10))
+            setOnClickListener {
+                startAutoFetchDialog(game, titleInput.text.toString().trim())
+            }
+        }
+
+        val chooseCoverBtn = ui.label("Choose cover (manual)", 13f, UiColors.accent, true).apply {
+            gravity = Gravity.CENTER
+            background = ui.rounded(UiColors.muted, 8, UiColors.border, 1)
+            setPadding(ui.dp(12), ui.dp(9), ui.dp(12), ui.dp(9))
+            setOnClickListener { startCoverPicker(game) }
+        }
+
+        val removeCoverBtn = ui.label("Remove cover", 13f, UiColors.secondary, true).apply {
+            gravity = Gravity.CENTER
+            background = ui.rounded(UiColors.surface, 8, UiColors.border, 1)
+            setPadding(ui.dp(12), ui.dp(8), ui.dp(12), ui.dp(8))
+            visibility = if (game.coverPath.isNotBlank()) View.VISIBLE else View.GONE
+            setOnClickListener {
+                CoverManager.deleteCover(this@MainActivity, game.coverPath)
+                game.coverPath = ""
+                store.saveGames(games)
+                refreshLibrary()
+                renderEditCoverPreview(coverPreview, game)
+                visibility = View.GONE
+                message("Cover removed.")
+            }
+        }
+
+        coverActions.addView(
+            autoFetchBtn,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        )
+        coverActions.addView(
+            chooseCoverBtn,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = ui.dp(6)
+            }
+        )
+        coverActions.addView(
+            removeCoverBtn,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = ui.dp(6)
+            }
+        )
+        coverActions.addView(
+            ui.label("Auto-fetch updates cover & description. Manual uses 2:3 crop.", 11f, UiColors.secondary).apply {
+                setPadding(0, ui.dp(6), 0, 0)
+            }
+        )
+
+        coverSection.addView(coverPreview)
+        coverSection.addView(coverActions)
+
         var chosenPlatform = normalizePlatform(game.platform)
         var chosenEmulator = game.emulatorPackage
 
@@ -1361,7 +1952,13 @@ class MainActivity : Activity() {
             gravity = Gravity.TOP
         }
 
-        content.addView(ui.label("Game title", 13f, UiColors.accent))
+        content.addView(ui.label("Cover artwork", 13f, UiColors.accent))
+        content.addView(coverSection)
+        content.addView(
+            ui.label("Game title", 13f, UiColors.accent).apply {
+                setPadding(0, ui.dp(14), 0, 0)
+            }
+        )
         content.addView(titleInput)
         content.addView(
             ui.label("Platform", 13f, UiColors.accent).apply {
@@ -1403,7 +2000,7 @@ class MainActivity : Activity() {
         content.addView(descriptionInput)
 
         val scroll = ScrollView(this).apply { addView(content) }
-        AlertDialog.Builder(this)
+        val dialog = AlertDialog.Builder(this)
             .setTitle("Edit game")
             .setView(scroll)
             .setPositiveButton("Save") { _, _ ->
@@ -1418,7 +2015,25 @@ class MainActivity : Activity() {
             }
             .setNeutralButton("Remove") { _, _ -> confirmRemove(game) }
             .setNegativeButton("Cancel", null)
-            .show()
+            .create()
+
+        activeEditGameId = game.id
+        activeEditDialog = dialog
+        activeEditCoverPreview = coverPreview
+        activeEditRemoveCoverBtn = removeCoverBtn
+        activeEditDescriptionInput = descriptionInput
+
+        dialog.setOnDismissListener {
+            if (activeEditDialog === dialog) {
+                activeEditDialog = null
+                activeEditCoverPreview = null
+                activeEditRemoveCoverBtn = null
+                activeEditDescriptionInput = null
+                activeEditGameId = null
+            }
+        }
+
+        dialog.show()
     }
 
     private fun confirmRemove(game: Game) {
@@ -1431,6 +2046,7 @@ class MainActivity : Activity() {
             .setTitle("Remove game?")
             .setMessage("Remove ${game.title} from GameRack?\n\n$note")
             .setPositiveButton("Remove") { _, _ ->
+                CoverManager.deleteCover(this, game.coverPath)
                 games.remove(game)
                 store.saveGames(games)
                 refreshLibrary()
@@ -1446,6 +2062,7 @@ class MainActivity : Activity() {
 
         val romCount = games.count { it.entryType == EntryType.ROM }
         val appCount = games.size - romCount
+        val coverCount = games.count { it.coverPath.isNotBlank() }
 
         AlertDialog.Builder(this)
             .setTitle("GameRack")
@@ -1457,7 +2074,8 @@ class MainActivity : Activity() {
                     "Columns: $gridColumns\n" +
                     "Sort: ${sortMode.label}\n" +
                     "Platforms: $activePlatforms\n" +
-                    "ROM folders: ${folders.size}\n\n" +
+                    "ROM folders: ${folders.size}\n" +
+                    "Custom covers: $coverCount\n\n" +
                     "Games: ${games.size} ($appCount apps, $romCount ROMs)\n" +
                     "Favorites: ${games.count { it.favorite }}"
             )
@@ -1470,6 +2088,12 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        activeEditDialog?.dismiss()
+        activeEditDialog = null
+        activeEditCoverPreview = null
+        activeEditRemoveCoverBtn = null
+        activeEditDescriptionInput = null
+        activeEditGameId = null
         unregisterSearchBackCallback()
         executor.shutdownNow()
         super.onDestroy()
