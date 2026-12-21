@@ -6,6 +6,7 @@ on:
     branches:
       - main
     paths:
+      - 'src/**/*.kt'
       - 'MainActivity.kt'
       - '.github/workflows/build.yml'
 
@@ -30,9 +31,6 @@ jobs:
 
       - name: Prepare Android SDK
         run: |
-          echo "Checking Android SDK..."
-          echo "Android SDK location: $ANDROID_HOME"
-
           SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
 
           if [ ! -x "$SDKMANAGER" ]; then
@@ -41,16 +39,12 @@ jobs:
           fi
 
           if [ ! -f "$ANDROID_HOME/platforms/android-36/android.jar" ]; then
-            echo "Installing Android API 36..."
             "$SDKMANAGER" "platforms;android-36"
           fi
 
           if [ ! -d "$ANDROID_HOME/build-tools/35.0.0" ]; then
-            echo "Installing Android Build Tools..."
             "$SDKMANAGER" "build-tools;35.0.0"
           fi
-
-          echo "Android SDK preparation completed."
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -63,7 +57,11 @@ jobs:
           mkdir -p app/src/main/res/values
           mkdir -p app/src/main/res/drawable
 
-          cp MainActivity.kt app/src/main/java/com/gamerack/launcher/MainActivity.kt
+          if [ -d "src" ] && ls src/*.kt >/dev/null 2>&1; then
+            cp src/*.kt app/src/main/java/com/gamerack/launcher/
+          else
+            cp MainActivity.kt app/src/main/java/com/gamerack/launcher/MainActivity.kt
+          fi
 
           cat > settings.gradle.kts <<'EOF'
           pluginManagement {
@@ -135,6 +133,10 @@ jobs:
                   <intent>
                       <action android:name="android.intent.action.MAIN" />
                       <category android:name="android.intent.category.LAUNCHER" />
+                  </intent>
+                  <intent>
+                      <action android:name="android.intent.action.VIEW" />
+                      <data android:scheme="content" android:mimeType="*/*" />
                   </intent>
               </queries>
 
