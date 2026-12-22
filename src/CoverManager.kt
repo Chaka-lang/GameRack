@@ -250,7 +250,17 @@ object CoverManager {
             return null
         } ?: return null
 
-        return cropRotateAndPersist(context, decoded, orientation, gameId, previousPath)
+        return cropRotateAndPersist(
+            context = context,
+            decoded = decoded,
+            orientation = orientation,
+            gameId = gameId,
+            previousPath = previousPath,
+            filePrefix = "",
+            targetWidth = TARGET_WIDTH,
+            targetHeight = TARGET_HEIGHT,
+            quality = JPEG_QUALITY
+        )
     }
 
     private fun computeSampleSize(sourceWidth: Int, sourceHeight: Int, targetHeight: Int): Int {
