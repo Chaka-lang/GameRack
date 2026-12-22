@@ -1,5 +1,6 @@
 package com.gamerack.launcher
 
+import android.content.res.ColorStateList
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
@@ -10,6 +11,7 @@ import android.graphics.Path
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
@@ -28,6 +30,7 @@ object UiColors {
     val cardGradTop = Color.parseColor("#35453A")
     val cardGradMid = Color.parseColor("#202B24")
     val cardGradBot = Color.parseColor("#18201B")
+    val press = Color.parseColor("#37453B")
     val spine = Color.parseColor("#40000000")
 }
 
@@ -45,6 +48,20 @@ class UiKit(private val context: Context) {
                 setStroke(dp(strokeDp), strokeColor)
             }
         }
+    }
+
+    fun selectableRounded(
+        color: Int,
+        radius: Int = 12,
+        strokeColor: Int = 0,
+        strokeDp: Int = 0
+    ): Drawable {
+        val mask = rounded(Color.WHITE, radius)
+        return RippleDrawable(
+            ColorStateList.valueOf(UiColors.press),
+            rounded(color, radius, strokeColor, strokeDp),
+            mask
+        )
     }
 
     fun borderlessRipple(): Drawable? {
