@@ -133,7 +133,8 @@ data class Game(
     var platform: String = "Android",
     val romUri: String = "",
     var emulatorPackage: String = "",
-    var coverPath: String = ""
+    var coverPath: String = "",
+    var backgroundPath: String = ""
 )
 
 data class PlatformFolder(
@@ -154,6 +155,7 @@ fun gameToJson(game: Game): JSONObject {
         put("romUri", game.romUri)
         put("emulatorPackage", game.emulatorPackage)
         put("coverPath", game.coverPath)
+        put("backgroundPath", game.backgroundPath)
     }
 }
 
@@ -178,7 +180,8 @@ fun gameFromJson(item: JSONObject): Game? {
         favorite = item.optBoolean("favorite", false),
         romUri = item.optString("romUri", ""),
         emulatorPackage = item.optString("emulatorPackage", ""),
-        coverPath = item.optString("coverPath", "")
+        coverPath = item.optString("coverPath", ""),
+        backgroundPath = item.optString("backgroundPath", "")
     )
 }
 
