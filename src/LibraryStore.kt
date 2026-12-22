@@ -29,51 +29,14 @@ class LibraryStore(context: Context) {
         val result = mutableListOf<Game>()
         for (i in 0 until array.length()) {
             val item = array.optJSONObject(i) ?: continue
-            val id = item.optString("id", "").trim()
-            if (id.isEmpty()) continue
-
-            val typeRaw = item.optString("entryType", EntryType.APP.name)
-            val entryType = try {
-                EntryType.valueOf(typeRaw)
-            } catch (_: IllegalArgumentException) {
-                EntryType.APP
-            }
-
-            result.add(
-                Game(
-                    id = id,
-                    entryType = entryType,
-                    packageId = item.optString("packageId", ""),
-                    title = item.optString("title", "Untitled"),
-                    platform = normalizePlatform(item.optString("platform", "Android")),
-                    description = item.optString("description", ""),
-                    favorite = item.optBoolean("favorite", false),
-                    romUri = item.optString("romUri", ""),
-                    emulatorPackage = item.optString("emulatorPackage", ""),
-                    coverPath = item.optString("coverPath", "")
-                )
-            )
+            gameFromJson(item)?.let { result.add(it) }
         }
         return result
     }
 
     fun saveGames(games: List<Game>) {
         val array = JSONArray()
-        games.forEach { game ->
-            val obj = JSONObject().apply {
-                put("id", game.id)
-                put("entryType", game.entryType.name)
-                put("packageId", game.packageId)
-                put("title", game.title)
-                put("platform", normalizePlatform(game.platform))
-                put("description", game.description)
-                put("favorite", game.favorite)
-                put("romUri", game.romUri)
-                put("emulatorPackage", game.emulatorPackage)
-                put("coverPath", game.coverPath)
-            }
-            array.put(obj)
-        }
+        games.forEach { game -> array.put(gameToJson(game)) }
         prefs.edit().putString(KEY_GAMES, array.toString()).apply()
     }
 
@@ -90,30 +53,14 @@ class LibraryStore(context: Context) {
         val result = mutableListOf<PlatformFolder>()
         for (i in 0 until array.length()) {
             val item = array.optJSONObject(i) ?: continue
-            val treeUri = item.optString("treeUri", "").trim()
-            if (treeUri.isEmpty()) continue
-
-            result.add(
-                PlatformFolder(
-                    platform = normalizePlatform(item.optString("platform", "PSP")),
-                    treeUri = treeUri,
-                    emulatorPackage = item.optString("emulatorPackage", "")
-                )
-            )
+            folderFromJson(item)?.let { result.add(it) }
         }
         return result
     }
 
     fun saveFolders(folders: List<PlatformFolder>) {
         val array = JSONArray()
-        folders.forEach { folder ->
-            val obj = JSONObject().apply {
-                put("platform", normalizePlatform(folder.platform))
-                put("treeUri", folder.treeUri)
-                put("emulatorPackage", folder.emulatorPackage)
-            }
-            array.put(obj)
-        }
+        folders.forEach { folder -> array.put(folderToJson(folder)) }
         prefs.edit().putString(KEY_FOLDERS, array.toString()).apply()
     }
 

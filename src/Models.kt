@@ -1,5 +1,7 @@
 package com.gamerack.launcher
 
+import org.json.JSONObject
+
 const val MAX_CUSTOM_PLATFORM_LENGTH = 16
 
 val KNOWN_PLATFORM_ORDER = listOf(
@@ -117,7 +119,8 @@ enum class SortMode(val id: Int, val label: String) {
 }
 
 enum class HeaderIcon {
-    SEARCH, ADD, SORT, GRID, CLOSE, CHEVRON_RIGHT
+    SEARCH, ADD, SORT, GRID, CLOSE, CHEVRON_RIGHT,
+    LIBRARY, HEART, GEAR
 }
 
 data class Game(
@@ -138,6 +141,65 @@ data class PlatformFolder(
     val treeUri: String,
     val emulatorPackage: String
 )
+
+fun gameToJson(game: Game): JSONObject {
+    return JSONObject().apply {
+        put("id", game.id)
+        put("entryType", game.entryType.name)
+        put("packageId", game.packageId)
+        put("title", game.title)
+        put("platform", normalizePlatform(game.platform))
+        put("description", game.description)
+        put("favorite", game.favorite)
+        put("romUri", game.romUri)
+        put("emulatorPackage", game.emulatorPackage)
+        put("coverPath", game.coverPath)
+    }
+}
+
+fun gameFromJson(item: JSONObject): Game? {
+    val id = item.optString("id", "").trim()
+    if (id.isEmpty()) return null
+
+    val typeRaw = item.optString("entryType", EntryType.APP.name)
+    val entryType = try {
+        EntryType.valueOf(typeRaw)
+    } catch (_: IllegalArgumentException) {
+        EntryType.APP
+    }
+
+    return Game(
+        id = id,
+        entryType = entryType,
+        packageId = item.optString("packageId", ""),
+        title = item.optString("title", "Untitled"),
+        platform = normalizePlatform(item.optString("platform", "Android")),
+        description = item.optString("description", ""),
+        favorite = item.optBoolean("favorite", false),
+        romUri = item.optString("romUri", ""),
+        emulatorPackage = item.optString("emulatorPackage", ""),
+        coverPath = item.optString("coverPath", "")
+    )
+}
+
+fun folderToJson(folder: PlatformFolder): JSONObject {
+    return JSONObject().apply {
+        put("platform", normalizePlatform(folder.platform))
+        put("treeUri", folder.treeUri)
+        put("emulatorPackage", folder.emulatorPackage)
+    }
+}
+
+fun folderFromJson(item: JSONObject): PlatformFolder? {
+    val treeUri = item.optString("treeUri", "").trim()
+    if (treeUri.isEmpty()) return null
+
+    return PlatformFolder(
+        platform = normalizePlatform(item.optString("platform", "PSP")),
+        treeUri = treeUri,
+        emulatorPackage = item.optString("emulatorPackage", "")
+    )
+}
 
 fun normalizePlatform(raw: String): String {
     val cleaned = raw.trim().replace(Regex("\\s+"), " ")

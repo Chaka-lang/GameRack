@@ -292,6 +292,19 @@ object CoverManager {
         }
     }
 
+    fun coversDirectory(context: Context): File {
+        return File(context.filesDir, COVERS_DIR_NAME)
+    }
+
+    fun coverFile(context: Context, coverPath: String): File? {
+        return resolveFile(context, coverPath)
+    }
+
+    fun clearCaches() {
+        cache.evictAll()
+        synchronized(missingPaths) { missingPaths.clear() }
+    }
+
     private fun resolveFile(context: Context, coverPath: String): File? {
         if (coverPath.isBlank() ||
             coverPath.contains('/') ||
