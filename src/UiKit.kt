@@ -6,6 +6,7 @@ import android.graphics.Color
 import android.graphics.ColorFilter
 import android.graphics.Paint
 import android.graphics.PixelFormat
+import android.graphics.Path
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
@@ -98,6 +99,21 @@ class UiKit(private val context: Context) {
         }
     }
 
+    fun glyphView(
+        icon: HeaderIcon,
+        tint: Int,
+        sizeDp: Int,
+        paddingDp: Int
+    ): ImageView {
+        return ImageView(context).apply {
+            setImageDrawable(VectorGlyphDrawable(icon, tint))
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            val pad = dp(paddingDp)
+            setPadding(pad, pad, pad, pad)
+            layoutParams = LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp))
+        }
+    }
+
     fun iconButton(
         icon: HeaderIcon,
         description: String,
@@ -106,16 +122,11 @@ class UiKit(private val context: Context) {
         paddingDp: Int = 8,
         click: (View) -> Unit
     ): ImageView {
-        return ImageView(context).apply {
-            setImageDrawable(VectorGlyphDrawable(icon, tint))
-            scaleType = ImageView.ScaleType.FIT_CENTER
-            val pad = dp(paddingDp)
-            setPadding(pad, pad, pad, pad)
+        return glyphView(icon, tint, sizeDp, paddingDp).apply {
             background = borderlessRipple()
             contentDescription = description
             isClickable = true
             isFocusable = true
-            layoutParams = LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp))
             setOnClickListener { click(it) }
         }
     }
@@ -192,6 +203,72 @@ class VectorGlyphDrawable(
             HeaderIcon.CHEVRON_RIGHT -> {
                 canvas.drawLine(cx - 2.5f * u, cy - 5f * u, cx + 2.5f * u, cy, strokePaint)
                 canvas.drawLine(cx + 2.5f * u, cy, cx - 2.5f * u, cy + 5f * u, strokePaint)
+            }
+
+            HeaderIcon.LIBRARY -> {
+                val baseY = cy + 6.5f * u
+                val r = 0.9f * u
+                canvas.drawRoundRect(cx - 7.5f * u, cy - 6.5f * u, cx - 3.5f * u, baseY, r, r, fillPaint)
+                canvas.drawRoundRect(cx - 2.5f * u, cy - 3.5f * u, cx + 1.5f * u, baseY, r, r, fillPaint)
+                canvas.save()
+                canvas.rotate(10f, cx + 5.5f * u, baseY)
+                canvas.drawRoundRect(cx + 3.5f * u, cy - 5.5f * u, cx + 7.5f * u, baseY, r, r, fillPaint)
+                canvas.restore()
+                canvas.drawLine(cx - 9f * u, cy + 8.5f * u, cx + 9f * u, cy + 8.5f * u, strokePaint)
+            }
+
+            HeaderIcon.HEART -> {
+                val path = Path()
+                path.moveTo(cx, cy + 6.8f * u)
+                path.cubicTo(
+                    cx - 7.0f * u, cy + 0.8f * u,
+                    cx - 9.6f * u, cy - 2.4f * u,
+                    cx - 9.6f * u, cy - 4.4f * u
+                )
+                path.cubicTo(
+                    cx - 9.6f * u, cy - 7.2f * u,
+                    cx - 7.4f * u, cy - 8.8f * u,
+                    cx - 5.4f * u, cy - 8.8f * u
+                )
+                path.cubicTo(
+                    cx - 3.4f * u, cy - 8.8f * u,
+                    cx - 1.3f * u, cy - 7.6f * u,
+                    cx, cy - 5.4f * u
+                )
+                path.cubicTo(
+                    cx + 1.3f * u, cy - 7.6f * u,
+                    cx + 3.4f * u, cy - 8.8f * u,
+                    cx + 5.4f * u, cy - 8.8f * u
+                )
+                path.cubicTo(
+                    cx + 7.4f * u, cy - 8.8f * u,
+                    cx + 9.6f * u, cy - 7.2f * u,
+                    cx + 9.6f * u, cy - 4.4f * u
+                )
+                path.cubicTo(
+                    cx + 9.6f * u, cy - 2.4f * u,
+                    cx + 7.0f * u, cy + 0.8f * u,
+                    cx, cy + 6.8f * u
+                )
+                path.close()
+                canvas.drawPath(path, strokePaint)
+            }
+
+            HeaderIcon.GEAR -> {
+                canvas.drawCircle(cx, cy, 4.1f * u, strokePaint)
+                canvas.drawCircle(cx, cy, 1.5f * u, fillPaint)
+                for (i in 0 until 8) {
+                    val angle = Math.toRadians(i * 45.0)
+                    val cos = Math.cos(angle).toFloat()
+                    val sin = Math.sin(angle).toFloat()
+                    canvas.drawLine(
+                        cx + 6.0f * u * cos,
+                        cy + 6.0f * u * sin,
+                        cx + 8.3f * u * cos,
+                        cy + 8.3f * u * sin,
+                        strokePaint
+                    )
+                }
             }
         }
     }
