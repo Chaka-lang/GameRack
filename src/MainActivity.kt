@@ -68,6 +68,10 @@ class MainActivity : Activity() {
     private lateinit var counter: TextView
     private lateinit var empty: TextView
     private lateinit var adapter: GameAdapter
+    private lateinit var platformBar: LinearLayout
+    private lateinit var metaRow: LinearLayout
+    private lateinit var settingsScroll: ScrollView
+    private lateinit var settingsContent: LinearLayout
 
     private val navGlyphs = mutableMapOf<BottomNavTab, HeaderIcon>()
     private val navIcons = mutableMapOf<BottomNavTab, ImageView>()
@@ -80,7 +84,7 @@ class MainActivity : Activity() {
 
     private val executor = Executors.newSingleThreadExecutor()
 
-    private var favoritesOnly = false
+    private var currentPage = BottomNavTab.LIBRARY
     private var selectedPlatform = "Android"
     private var searchQuery = ""
     private var isSearchActive = false
@@ -115,13 +119,15 @@ class MainActivity : Activity() {
 
         if (savedInstanceState != null) {
             selectedPlatform = savedInstanceState.getString("selected_platform") ?: "Android"
-            favoritesOnly = savedInstanceState.getBoolean("favorites_only", false)
             pendingFolderPlatform = savedInstanceState.getString("pending_folder_platform") ?: "PSP"
             pendingFolderEmulator = savedInstanceState.getString("pending_folder_emulator") ?: ""
             pendingFilePlatform = savedInstanceState.getString("pending_file_platform") ?: "PSP"
             pendingFileEmulator = savedInstanceState.getString("pending_file_emulator") ?: ""
             pendingCoverGameId = savedInstanceState.getString("pending_cover_game_id")
             pendingRestoreReplace = savedInstanceState.getBoolean("pending_restore_replace", true)
+            currentPage = savedInstanceState.getString("current_page")
+                ?.let { name -> BottomNavTab.entries.firstOrNull { it.name == name } }
+                ?: BottomNavTab.LIBRARY
         }
 
         try {
@@ -135,19 +141,23 @@ class MainActivity : Activity() {
         folders.addAll(store.loadFolders())
 
         createInterface()
-        refreshLibrary()
+        if (currentPage == BottomNavTab.SETTINGS) {
+            showSettingsPage()
+        } else {
+            refreshLibrary()
+        }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putString("selected_platform", selectedPlatform)
-        outState.putBoolean("favorites_only", favoritesOnly)
         outState.putString("pending_folder_platform", pendingFolderPlatform)
         outState.putString("pending_folder_emulator", pendingFolderEmulator)
         outState.putString("pending_file_platform", pendingFilePlatform)
         outState.putString("pending_file_emulator", pendingFileEmulator)
         outState.putString("pending_cover_game_id", pendingCoverGameId)
         outState.putBoolean("pending_restore_replace", pendingRestoreReplace)
+        outState.putString("current_page", currentPage.name)
     }
 
     private fun computeActiveTabs(): List<String> {
@@ -381,7 +391,7 @@ class MainActivity : Activity() {
         header.addView(addButton)
         root.addView(header)
 
-        val platformBar = ui.row().apply {
+        platformBar = ui.row().apply {
             setPadding(ui.dp(16), ui.dp(2), ui.dp(8), 0)
         }
 
@@ -415,7 +425,7 @@ class MainActivity : Activity() {
         platformBar.addView(platformMore)
         root.addView(platformBar)
 
-        val metaRow = ui.row().apply {
+        metaRow = ui.row().apply {
             minimumHeight = ui.dp(34)
             setPadding(ui.dp(18), 0, ui.dp(10), ui.dp(4))
         }
@@ -462,6 +472,17 @@ class MainActivity : Activity() {
 
         content.addView(grid)
         content.addView(empty)
+
+        settingsScroll = ScrollView(this).apply {
+            visibility = View.GONE
+            isVerticalScrollBarEnabled = false
+        }
+        settingsContent = ui.column().apply {
+            setPadding(ui.dp(18), ui.dp(6), ui.dp(18), ui.dp(18))
+        }
+        settingsScroll.addView(settingsContent)
+        content.addView(settingsScroll)
+
         root.addView(
             content,
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
@@ -483,7 +504,7 @@ class MainActivity : Activity() {
         )
 
         val bottom = ui.row().apply {
-            setPadding(ui.dp(6), ui.dp(6), ui.dp(6), ui.dp(6))
+            setPadding(ui.dp(6), ui.dp(3), ui.dp(6), ui.dp(4))
         }
 
         listOf(
@@ -507,21 +528,24 @@ class MainActivity : Activity() {
         val (glyph, title, description) = when (tab) {
             BottomNavTab.LIBRARY -> Triple(HeaderIcon.LIBRARY, "Library", "Open library page")
             BottomNavTab.FAVORITES -> Triple(HeaderIcon.HEART, "Favorites", "Open favorites page")
-            BottomNavTab.SETTINGS -> Triple(HeaderIcon.GEAR, "Settings", "Open settings")
+            BottomNavTab.SETTINGS -> Triple(HeaderIcon.GEAR, "Settings", "Open settings page")
         }
 
         val item = ui.column().apply {
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(ui.dp(4), ui.dp(4), ui.dp(4), ui.dp(6))
+            setPadding(ui.dp(4), ui.dp(7), ui.dp(4), ui.dp(5))
             isClickable = true
             isFocusable = true
-            background = ui.borderlessRipple()
+            background = ui.selectableRounded(Color.TRANSPARENT, 14)
             contentDescription = description
             setOnClickListener { onBottomNavClicked(tab) }
         }
 
-        val icon = ui.glyphView(glyph, UiColors.secondary, sizeDp = 26, paddingDp = 4)
-        val label = ui.label(title, 11f, UiColors.secondary)
+        val icon = ui.glyphView(glyph, UiColors.secondary, sizeDp = 24, paddingDp = 3)
+        val label = ui.label(title, 11f, UiColors.secondary).apply {
+            includeFontPadding = false
+            setPadding(0, ui.dp(2), 0, 0)
+        }
         val indicator = View(this).apply {
             background = GradientDrawable().apply {
                 cornerRadius = ui.dp(2).toFloat()
@@ -534,7 +558,7 @@ class MainActivity : Activity() {
         item.addView(
             indicator,
             LinearLayout.LayoutParams(ui.dp(26), ui.dp(3)).apply {
-                topMargin = ui.dp(4)
+                topMargin = ui.dp(3)
             }
         )
 
@@ -546,23 +570,180 @@ class MainActivity : Activity() {
     }
 
     private fun onBottomNavClicked(tab: BottomNavTab) {
+        if (tab == currentPage) {
+            return
+        }
+        currentPage = tab
         when (tab) {
-            BottomNavTab.LIBRARY -> {
-                favoritesOnly = false
-                refreshLibrary()
-            }
+            BottomNavTab.LIBRARY, BottomNavTab.FAVORITES -> showLibraryPage()
+            BottomNavTab.SETTINGS -> showSettingsPage()
+        }
+    }
 
-            BottomNavTab.FAVORITES -> {
-                favoritesOnly = true
-                refreshLibrary()
-            }
+    private fun showLibraryPage() {
+        settingsScroll.visibility = View.GONE
+        grid.visibility = View.VISIBLE
+        platformBar.visibility = View.VISIBLE
+        metaRow.visibility = View.VISIBLE
+        searchButton.visibility = View.VISIBLE
+        updateBottomNav()
+        refreshLibrary()
+    }
 
-            BottomNavTab.SETTINGS -> openSettings()
+    private fun showSettingsPage() {
+        if (isSearchActive) {
+            closeSearch()
+        }
+        hideKeyboardIfShown()
+        settingsScroll.visibility = View.VISIBLE
+        grid.visibility = View.GONE
+        empty.visibility = View.GONE
+        platformBar.visibility = View.GONE
+        metaRow.visibility = View.GONE
+        searchButton.visibility = View.GONE
+        updateBottomNav()
+        renderSettingsContent()
+    }
+
+    private fun hideKeyboardIfShown() {
+        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+        currentFocus?.let { imm?.hideSoftInputFromWindow(it.windowToken, 0) }
+    }
+
+    private fun renderSettingsContent() {
+        settingsContent.removeAllViews()
+
+        val romCount = games.count { it.entryType == EntryType.ROM }
+        val appCount = games.size - romCount
+        val coverCount = games.count { it.coverPath.isNotBlank() }
+        val activePlatforms = computeActiveTabs()
+            .filter { it != "All" }
+            .joinToString(", ")
+            .ifEmpty { "None yet" }
+
+        settingsContent.addView(sectionHeader("Library"))
+        settingsContent.addView(settingStatRow("Games", "${games.size}"))
+        settingsContent.addView(settingStatRow("Android apps", "$appCount"))
+        settingsContent.addView(settingStatRow("ROM games", "$romCount"))
+        settingsContent.addView(settingStatRow("Favorites", "${games.count { it.favorite }}"))
+        settingsContent.addView(settingStatRow("Custom covers", "$coverCount"))
+        settingsContent.addView(settingStatRow("ROM folders", "${folders.size}"))
+        settingsContent.addView(settingStatRow("Platforms", activePlatforms))
+
+        settingsContent.addView(sectionHeader("Appearance"))
+        settingsContent.addView(
+            settingActionRow(
+                "Grid columns",
+                "$gridColumns columns"
+            ) { anchor -> showGridMenu(anchor) },
+            rowSpacing()
+        )
+        settingsContent.addView(
+            settingActionRow(
+                "Sort by",
+                sortMode.label
+            ) { anchor -> showSortMenu(anchor) },
+            rowSpacing()
+        )
+
+        settingsContent.addView(sectionHeader("Library data"))
+        settingsContent.addView(backupButton(), rowSpacing())
+        settingsContent.addView(restoreButton(), rowSpacing())
+        settingsContent.addView(
+            ui.label(
+                "Backup packs games, folders, settings and covers into one .zip file you can keep anywhere.",
+                11f,
+                UiColors.secondary
+            ).apply {
+                setPadding(ui.dp(2), ui.dp(10), ui.dp(2), 0)
+            }
+        )
+
+        settingsContent.addView(sectionHeader("About"))
+        settingsContent.addView(settingStatRow("Version", "0.1.0 Alpha"))
+        settingsContent.addView(settingStatRow("Build", "Development 01"))
+        settingsContent.addView(settingStatRow("Theme", "Dark Forest"))
+        settingsContent.addView(settingStatRow("Layout", "Physical Case Grid"))
+    }
+
+    private fun sectionHeader(title: String): TextView {
+        return ui.label(title.uppercase(), 12f, UiColors.accent, true).apply {
+            setPadding(ui.dp(2), ui.dp(18), ui.dp(2), ui.dp(8))
+        }
+    }
+
+    private fun settingStatRow(labelText: String, valueText: String): LinearLayout {
+        val row = ui.row().apply {
+            setPadding(ui.dp(2), ui.dp(8), ui.dp(2), ui.dp(8))
+        }
+        row.addView(
+            ui.label(labelText, 14f, UiColors.secondary),
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        )
+        row.addView(ui.label(valueText, 14f, UiColors.primary, true).apply {
+            gravity = Gravity.END
+        })
+        return row
+    }
+
+    private fun settingActionRow(
+        title: String,
+        value: String,
+        onClick: (View) -> Unit
+    ): LinearLayout {
+        val row = ui.row().apply {
+            setPadding(ui.dp(12), ui.dp(12), ui.dp(8), ui.dp(12))
+            background = ui.selectableRounded(UiColors.surface, 12, UiColors.border, 1)
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { onClick(this) }
+        }
+        row.addView(
+            ui.label(title, 14f, UiColors.primary, true),
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        )
+        row.addView(ui.label(value, 13f, UiColors.secondary).apply {
+            gravity = Gravity.CENTER_VERTICAL
+        })
+        row.addView(
+            ui.glyphView(HeaderIcon.CHEVRON_RIGHT, UiColors.secondary, sizeDp = 18, paddingDp = 3)
+        )
+        return row
+    }
+
+    private fun rowSpacing(): LinearLayout.LayoutParams {
+        return LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply {
+            topMargin = ui.dp(8)
+        }
+    }
+
+    private fun backupButton(): TextView {
+        return ui.label("Backup library", 14f, UiColors.background, true).apply {
+            gravity = Gravity.CENTER
+            background = ui.selectableRounded(UiColors.accent, 12)
+            setPadding(ui.dp(12), ui.dp(14), ui.dp(12), ui.dp(14))
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { startBackup() }
+        }
+    }
+
+    private fun restoreButton(): TextView {
+        return ui.label("Restore from backup", 14f, UiColors.accent, true).apply {
+            gravity = Gravity.CENTER
+            background = ui.selectableRounded(UiColors.muted, 12, UiColors.border, 1)
+            setPadding(ui.dp(12), ui.dp(14), ui.dp(12), ui.dp(14))
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { startRestoreFlow() }
         }
     }
 
     private fun updateBottomNav() {
-        val activeTab = if (favoritesOnly) BottomNavTab.FAVORITES else BottomNavTab.LIBRARY
+        val activeTab = currentPage
         BottomNavTab.entries.forEach { tab ->
             val selected = tab == activeTab
             val tint = if (selected) UiColors.accent else UiColors.secondary
@@ -711,6 +892,11 @@ class MainActivity : Activity() {
             closeSearch()
             return
         }
+        if (currentPage == BottomNavTab.SETTINGS) {
+            currentPage = BottomNavTab.LIBRARY
+            showLibraryPage()
+            return
+        }
         @Suppress("DEPRECATION")
         super.onBackPressed()
     }
@@ -730,6 +916,9 @@ class MainActivity : Activity() {
                 sortMode = chosen
                 store.saveSortMode(sortMode)
                 refreshLibrary()
+                if (currentPage == BottomNavTab.SETTINGS) {
+                    renderSettingsContent()
+                }
             }
             true
         }
@@ -752,6 +941,9 @@ class MainActivity : Activity() {
                 grid.numColumns = gridColumns
                 grid.requestLayout()
                 adapter.notifyDataSetChanged()
+                if (currentPage == BottomNavTab.SETTINGS) {
+                    renderSettingsContent()
+                }
             }
             true
         }
@@ -771,8 +963,10 @@ class MainActivity : Activity() {
 
         val query = searchQuery.trim()
 
+        val favoritesPage = currentPage == BottomNavTab.FAVORITES
+
         val filtered = games.withIndex().filter { (_, game) ->
-            val matchesFavorite = !favoritesOnly || game.favorite
+            val matchesFavorite = !favoritesPage || game.favorite
             val matchesPlatform = selectedPlatform == "All" ||
                 normalizePlatform(game.platform).equals(selectedPlatform, ignoreCase = true)
             val matchesSearch = query.isEmpty() ||
@@ -811,10 +1005,10 @@ class MainActivity : Activity() {
             query.isNotEmpty() ->
                 "No games named \"$query\"."
 
-            favoritesOnly && selectedPlatform != "All" ->
+            favoritesPage && selectedPlatform != "All" ->
                 "No favorite $selectedPlatform games yet."
 
-            favoritesOnly ->
+            favoritesPage ->
                 "No favorites yet.\n\nFavorite a game to see it here."
 
             selectedPlatform != "All" ->
@@ -1111,7 +1305,7 @@ class MainActivity : Activity() {
                         )
                     }
                 }
-                favoritesOnly = false
+                currentPage = BottomNavTab.LIBRARY
                 selectedPlatform = if (computeActiveTabs().contains("All")) "All" else "Android"
                 store.saveGames(games)
                 if (isSearchActive) closeSearch() else refreshLibrary()
@@ -1528,7 +1722,7 @@ class MainActivity : Activity() {
                         emulatorPackage = pendingFileEmulator
                     )
                 )
-                favoritesOnly = false
+                currentPage = BottomNavTab.LIBRARY
                 selectedPlatform = platform
                 store.saveGames(games)
                 if (isSearchActive) closeSearch() else refreshLibrary()
@@ -1632,7 +1826,7 @@ class MainActivity : Activity() {
                 progress.dismiss()
                 if (addedCount > 0) {
                     store.saveGames(games)
-                    favoritesOnly = false
+                    currentPage = BottomNavTab.LIBRARY
                     if (switchToPlatform != null) {
                         selectedPlatform = switchToPlatform
                     }
@@ -2154,95 +2348,6 @@ class MainActivity : Activity() {
             .show()
     }
 
-    private fun openSettings() {
-        val activePlatforms = computeActiveTabs()
-            .filter { it != "All" }
-            .joinToString(", ")
-
-        val romCount = games.count { it.entryType == EntryType.ROM }
-        val appCount = games.size - romCount
-        val coverCount = games.count { it.coverPath.isNotBlank() }
-
-        val container = ui.column().apply {
-            setPadding(ui.dp(22), ui.dp(8), ui.dp(22), ui.dp(4))
-        }
-
-        container.addView(
-            ui.label("Version 0.1.0 Alpha • Development Build 01", 12f, UiColors.secondary)
-        )
-
-        container.addView(
-            ui.label(
-                "Theme: Dark Forest\n" +
-                    "Layout: Physical Case Grid\n" +
-                    "Columns: $gridColumns\n" +
-                    "Sort: ${sortMode.label}\n" +
-                    "Platforms: $activePlatforms\n" +
-                    "ROM folders: ${folders.size}\n" +
-                    "Custom covers: $coverCount\n\n" +
-                    "Games: ${games.size} ($appCount apps, $romCount ROMs)\n" +
-                    "Favorites: ${games.count { it.favorite }}",
-                13f,
-                UiColors.primary
-            ).apply {
-                setPadding(0, ui.dp(10), 0, ui.dp(4))
-                setLineSpacing(ui.dp(2).toFloat(), 1f)
-            }
-        )
-
-        container.addView(
-            ui.label("Library data", 13f, UiColors.accent, true).apply {
-                setPadding(0, ui.dp(10), 0, 0)
-            }
-        )
-
-        container.addView(
-            ui.label("Backup library", 14f, UiColors.background, true).apply {
-                gravity = Gravity.CENTER
-                background = ui.rounded(UiColors.accent, 10)
-                setPadding(ui.dp(12), ui.dp(12), ui.dp(12), ui.dp(12))
-                setOnClickListener { startBackup() }
-            },
-            LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply {
-                topMargin = ui.dp(8)
-            }
-        )
-
-        container.addView(
-            ui.label("Restore from backup", 14f, UiColors.accent, true).apply {
-                gravity = Gravity.CENTER
-                background = ui.rounded(UiColors.muted, 10, UiColors.border, 1)
-                setPadding(ui.dp(12), ui.dp(12), ui.dp(12), ui.dp(12))
-                setOnClickListener { startRestoreFlow() }
-            },
-            LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply {
-                topMargin = ui.dp(8)
-            }
-        )
-
-        container.addView(
-            ui.label(
-                "Backup packs games, folders, settings and covers into one .zip file you can keep anywhere.",
-                11f,
-                UiColors.secondary
-            ).apply {
-                setPadding(0, ui.dp(8), 0, ui.dp(4))
-            }
-        )
-
-        AlertDialog.Builder(this)
-            .setTitle("GameRack")
-            .setView(container)
-            .setPositiveButton("Close", null)
-            .show()
-    }
-
     private fun startBackup() {
         val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
@@ -2293,21 +2398,110 @@ class MainActivity : Activity() {
     }
 
     private fun startRestoreFlow() {
-        val options = arrayOf("Replace current library", "Merge into current library")
-        AlertDialog.Builder(this)
-            .setTitle("Restore from backup")
-            .setMessage(
-                "Replace clears this library first, then loads the backup.\n" +
-                    "Merge keeps your current games and adds everything from the backup that is missing.\n\n" +
-                    "Covers and settings are restored with both options."
-            )
-            .setSingleChoiceItems(options, 0) { dialog, which ->
-                dialog.dismiss()
-                pendingRestoreReplace = which == 0
-                launchBackupPicker()
+        var dialog: AlertDialog? = null
+
+        fun choose(replace: Boolean) {
+            dialog?.dismiss()
+            pendingRestoreReplace = replace
+            launchBackupPicker()
+        }
+
+        val container = ui.column().apply {
+            setPadding(ui.dp(20), ui.dp(10), ui.dp(20), ui.dp(6))
+        }
+
+        container.addView(
+            ui.label(
+                "Pick how the backup should be applied.",
+                13f,
+                UiColors.secondary
+            ).apply {
+                setPadding(ui.dp(2), 0, ui.dp(2), ui.dp(10))
             }
+        )
+
+        container.addView(
+            restoreOptionCard(
+                title = "Replace current library",
+                subtitle = "Clears this library first, then loads the backup.",
+                badge = "Recommended",
+                onChosen = { choose(true) }
+            ),
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = ui.dp(6)
+            }
+        )
+
+        container.addView(
+            restoreOptionCard(
+                title = "Merge into current library",
+                subtitle = "Keeps your current games and adds everything from the backup that is missing.",
+                badge = null,
+                onChosen = { choose(false) }
+            ),
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = ui.dp(10)
+            }
+        )
+
+        container.addView(
+            ui.label(
+                "Covers and settings are restored with both options.",
+                11f,
+                UiColors.secondary
+            ).apply {
+                setPadding(ui.dp(2), ui.dp(12), ui.dp(2), 0)
+            }
+        )
+
+        dialog = AlertDialog.Builder(this)
+            .setTitle("Restore from backup")
+            .setView(container)
             .setNegativeButton("Cancel", null)
-            .show()
+            .create()
+        dialog?.show()
+    }
+
+    private fun restoreOptionCard(
+        title: String,
+        subtitle: String,
+        badge: String?,
+        onChosen: () -> Unit
+    ): LinearLayout {
+        val card = ui.column().apply {
+            setPadding(ui.dp(14), ui.dp(12), ui.dp(14), ui.dp(12))
+            background = ui.selectableRounded(UiColors.surface, 12, UiColors.border, 1)
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { onChosen() }
+        }
+
+        val titleRow = ui.row()
+        titleRow.addView(
+            ui.label(title, 15f, UiColors.primary, true),
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        )
+        if (badge != null) {
+            titleRow.addView(
+                ui.label(badge, 10f, UiColors.accent, true).apply {
+                    background = ui.rounded(UiColors.muted, 6, UiColors.border, 1)
+                    setPadding(ui.dp(8), ui.dp(3), ui.dp(8), ui.dp(3))
+                }
+            )
+        }
+        card.addView(titleRow)
+        card.addView(
+            ui.label(subtitle, 12f, UiColors.secondary).apply {
+                setPadding(0, ui.dp(4), 0, 0)
+            }
+        )
+        return card
     }
 
     private fun launchBackupPicker() {
@@ -2403,8 +2597,8 @@ class MainActivity : Activity() {
         adapter.notifyDataSetChanged()
 
         CoverManager.clearCaches()
-        favoritesOnly = false
-        if (isSearchActive) closeSearch() else refreshLibrary()
+        currentPage = BottomNavTab.LIBRARY
+        showLibraryPage()
 
         val summary = StringBuilder("Restored ").append(data.games.size)
             .append(" games from backup")
