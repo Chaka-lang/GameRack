@@ -12,6 +12,7 @@ class LibraryStore(context: Context) {
         const val KEY_FOLDERS = "folders_json"
         const val KEY_SORT_MODE = "sort_mode"
         const val KEY_GRID_COLUMNS = "grid_columns"
+        const val KEY_WALLPAPER = "wallpaper_path"
     }
 
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -79,5 +80,17 @@ class LibraryStore(context: Context) {
 
     fun saveGridColumns(columns: Int) {
         prefs.edit().putInt(KEY_GRID_COLUMNS, columns.coerceIn(2, 4)).apply()
+    }
+
+    fun loadWallpaper(): String {
+        return prefs.getString(KEY_WALLPAPER, "") ?: ""
+    }
+
+    fun saveWallpaper(path: String) {
+        prefs.edit().putString(KEY_WALLPAPER, path).apply()
+    }
+
+    fun clearWallpaper() {
+        prefs.edit().remove(KEY_WALLPAPER).apply()
     }
 }

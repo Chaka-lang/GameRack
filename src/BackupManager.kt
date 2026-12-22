@@ -29,12 +29,14 @@ object BackupManager {
 
     private const val MANIFEST_ENTRY = "gamerack_backup.json"
     private const val COVER_ENTRY_PREFIX = "covers/"
+    private const val BACKGROUND_ENTRY_PREFIX = "backgrounds/"
     private const val MANIFEST_APP_ID = "GameRack"
 
     data class BackupStats(
         val gameCount: Int,
         val folderCount: Int,
-        val coverCount: Int
+        val coverCount: Int,
+        val backgroundCount: Int
     )
 
     data class RestoredBackup(
@@ -43,6 +45,7 @@ object BackupManager {
         val sortMode: SortMode,
         val gridColumns: Int,
         val restoredCovers: Int,
+        val wallpaperPath: String,
         val warnings: MutableList<String>
     )
 
@@ -62,9 +65,11 @@ object BackupManager {
         folders: List<PlatformFolder>,
         sortMode: SortMode,
         gridColumns: Int,
+        wallpaperPath: String,
         destination: Uri
     ): Result<BackupStats> = runCatching {
         var coverCount = 0
+        var backgroundCount = 0
 
         context.contentResolver.openOutputStream(destination, "wt")?.use { rawStream ->
             ZipOutputStream(rawStream.buffered()).use { zip ->
@@ -82,7 +87,32 @@ object BackupManager {
                     } else {
                         obj.put("coverPath", "")
                     }
+
+                    val bgFile = CoverManager.coverFile(context, game.backgroundPath)
+                    if (bgFile != null && bgFile.isFile) {
+                        val entryName = "$BACKGROUND_ENTRY_PREFIX${game.backgroundPath}"
+                        zip.putNextEntry(ZipEntry(entryName))
+                        bgFile.inputStream().use { it.copyTo(zip) }
+                        zip.closeEntry()
+                        obj.put("backgroundPath", entryName)
+                        backgroundCount++
+                    } else {
+                        obj.put("backgroundPath", "")
+                    }
+
                     gamesArray.put(obj)
+                }
+
+                var wallpaperEntry = ""
+                if (wallpaperPath.isNotBlank()) {
+                    val wpFile = CoverManager.coverFile(context, wallpaperPath)
+                    if (wpFile != null && wpFile.isFile) {
+                        val entryName = "$BACKGROUND_ENTRY_PREFIX$wallpaperPath"
+                        zip.putNextEntry(ZipEntry(entryName))
+                        wpFile.inputStream().use { it.copyTo(zip) }
+                        zip.closeEntry()
+                        wallpaperEntry = entryName
+                    }
                 }
 
                 val foldersArray = JSONArray()
@@ -100,6 +130,7 @@ object BackupManager {
                     put("settings", JSONObject().apply {
                         put("sortMode", sortMode.id)
                         put("gridColumns", gridColumns)
+                        put("wallpaperPath", wallpaperEntry)
                     })
                 }
 
@@ -112,7 +143,8 @@ object BackupManager {
         BackupStats(
             gameCount = games.size,
             folderCount = folders.size,
-            coverCount = coverCount
+            coverCount = coverCount,
+            backgroundCount = backgroundCount
         )
     }
 
@@ -137,7 +169,8 @@ object BackupManager {
                 for (i in 0 until gamesArray.length()) {
                     val obj = gamesArray.optJSONObject(i) ?: continue
                     val game = gameFromJson(obj) ?: continue
-                    game.coverPath = sanitizeRestoredCoverName(obj.optString("coverPath", ""))
+                    game.coverPath = sanitizeRestoredFileName(obj.optString("coverPath", ""))
+                    game.backgroundPath = sanitizeRestoredFileName(obj.optString("backgroundPath", ""))
                     if (restoredGames.none { it.id == game.id }) {
                         restoredGames.add(game)
                     }
@@ -161,6 +194,7 @@ object BackupManager {
             val sortId = settings.optInt("sortMode", SortMode.NAME_ASC.id)
             val sortMode = SortMode.entries.firstOrNull { it.id == sortId } ?: SortMode.NAME_ASC
             val gridColumns = settings.optInt("gridColumns", 3).coerceIn(2, 4)
+            val wallpaperPath = sanitizeRestoredFileName(settings.optString("wallpaperPath", ""))
 
             val coversDir = CoverManager.coversDirectory(context)
             if (!coversDir.exists() && !coversDir.mkdirs()) {
@@ -174,7 +208,11 @@ object BackupManager {
                 ZipInputStream(rawStream.buffered()).use { zip ->
                     while (true) {
                         val entry = zip.nextEntry ?: break
-                        if (!entry.isDirectory && entry.name.startsWith(COVER_ENTRY_PREFIX)) {
+                        if (!entry.isDirectory && (
+                            entry.name.startsWith(COVER_ENTRY_PREFIX) ||
+                                entry.name.startsWith(BACKGROUND_ENTRY_PREFIX)
+                            )
+                        ) {
                             restoredCovers += extractCoverEntry(coversDir, entry.name, zip, warnings)
                         }
                         zip.closeEntry()
@@ -190,6 +228,22 @@ object BackupManager {
                         warnings.add("Cover missing for \"${game.title}\".")
                     }
                 }
+                if (game.backgroundPath.isNotBlank()) {
+                    val file = CoverManager.coverFile(context, game.backgroundPath)
+                    if (file == null || !file.isFile) {
+                        game.backgroundPath = ""
+                        warnings.add("Background missing for \"${game.title}\".")
+                    }
+                }
+            }
+
+            val restoredWallpaper = if (
+                wallpaperPath.isNotBlank() &&
+                CoverManager.coverFile(context, wallpaperPath)?.isFile == true
+            ) {
+                wallpaperPath
+            } else {
+                ""
             }
 
             RestoreResult.Success(
@@ -199,6 +253,7 @@ object BackupManager {
                     sortMode = sortMode,
                     gridColumns = gridColumns,
                     restoredCovers = restoredCovers,
+                    wallpaperPath = restoredWallpaper,
                     warnings = warnings
                 )
             )
@@ -228,7 +283,7 @@ object BackupManager {
         zip: ZipInputStream,
         warnings: MutableList<String>
     ): Int {
-        val fileName = sanitizeRestoredCoverName(entryName)
+        val fileName = sanitizeRestoredFileName(entryName)
         if (fileName.isEmpty()) {
             warnings.add("Skipped an unsafe cover entry.")
             return 0
@@ -255,8 +310,12 @@ object BackupManager {
         }
     }
 
-    private fun sanitizeRestoredCoverName(raw: String): String {
-        val name = raw.removePrefix(COVER_ENTRY_PREFIX)
+    private fun sanitizeRestoredFileName(raw: String): String {
+        val name = if (raw.startsWith(BACKGROUND_ENTRY_PREFIX)) {
+            raw.removePrefix(BACKGROUND_ENTRY_PREFIX)
+        } else {
+            raw.removePrefix(COVER_ENTRY_PREFIX)
+        }
         if (name.isBlank() || name.contains('/') || name.contains('\\') || name.contains("..")) {
             return ""
         }

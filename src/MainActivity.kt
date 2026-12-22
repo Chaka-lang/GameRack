@@ -48,6 +48,8 @@ class MainActivity : Activity() {
         const val REQ_PICK_ROM_FOLDER = 1001
         const val REQ_PICK_ROM_FILE = 1002
         const val REQ_PICK_COVER_IMAGE = 1003
+        const val REQ_PICK_BG_IMAGE = 1004
+        const val REQ_PICK_WALLPAPER = 1005
         const val REQ_CREATE_BACKUP = 2001
         const val REQ_PICK_BACKUP_FILE = 2002
     }
@@ -72,6 +74,12 @@ class MainActivity : Activity() {
     private lateinit var metaRow: LinearLayout
     private lateinit var settingsScroll: ScrollView
     private lateinit var settingsContent: LinearLayout
+    private lateinit var rootColumn: LinearLayout
+    private var wallpaperView: ImageView? = null
+
+    private var activeEditBgPreview: FrameLayout? = null
+    private var activeEditRemoveBgBtn: TextView? = null
+    private var pendingBackgroundGameId: String? = null
 
     private val navGlyphs = mutableMapOf<BottomNavTab, HeaderIcon>()
     private val navIcons = mutableMapOf<BottomNavTab, ImageView>()
@@ -124,6 +132,7 @@ class MainActivity : Activity() {
             pendingFilePlatform = savedInstanceState.getString("pending_file_platform") ?: "PSP"
             pendingFileEmulator = savedInstanceState.getString("pending_file_emulator") ?: ""
             pendingCoverGameId = savedInstanceState.getString("pending_cover_game_id")
+            pendingBackgroundGameId = savedInstanceState.getString("pending_bg_game_id")
             pendingRestoreReplace = savedInstanceState.getBoolean("pending_restore_replace", true)
             currentPage = savedInstanceState.getString("current_page")
                 ?.let { name -> BottomNavTab.entries.firstOrNull { it.name == name } }
@@ -141,6 +150,7 @@ class MainActivity : Activity() {
         folders.addAll(store.loadFolders())
 
         createInterface()
+        applyLibraryWallpaper()
         if (currentPage == BottomNavTab.SETTINGS) {
             showSettingsPage()
         } else {
@@ -156,6 +166,7 @@ class MainActivity : Activity() {
         outState.putString("pending_file_platform", pendingFilePlatform)
         outState.putString("pending_file_emulator", pendingFileEmulator)
         outState.putString("pending_cover_game_id", pendingCoverGameId)
+        outState.putString("pending_bg_game_id", pendingBackgroundGameId)
         outState.putBoolean("pending_restore_replace", pendingRestoreReplace)
         outState.putString("current_page", currentPage.name)
     }
@@ -284,6 +295,31 @@ class MainActivity : Activity() {
         val root = ui.column().apply {
             setBackgroundColor(UiColors.background)
         }
+        rootColumn = root
+
+        val rootFrame = FrameLayout(this)
+
+        wallpaperView = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            visibility = View.GONE
+            foreground = GradientDrawable().apply {
+                setColor(Color.argb(120, 18, 22, 19))
+            }
+        }
+        rootFrame.addView(
+            wallpaperView,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        )
+        rootFrame.addView(
+            root,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        )
 
         root.setOnApplyWindowInsetsListener { view, insets ->
             if (Build.VERSION.SDK_INT >= 30) {
@@ -520,7 +556,7 @@ class MainActivity : Activity() {
 
         bottomBar.addView(bottom)
         root.addView(bottomBar)
-        setContentView(root)
+        setContentView(rootFrame)
         root.requestApplyInsets()
     }
 
@@ -543,8 +579,9 @@ class MainActivity : Activity() {
 
         val icon = ui.glyphView(glyph, UiColors.secondary, sizeDp = 24, paddingDp = 3)
         val label = ui.label(title, 11f, UiColors.secondary).apply {
+            gravity = Gravity.CENTER
             includeFontPadding = false
-            setPadding(0, ui.dp(2), 0, 0)
+            setPadding(0, ui.dp(1), 0, 0)
         }
         val indicator = View(this).apply {
             background = GradientDrawable().apply {
@@ -553,11 +590,26 @@ class MainActivity : Activity() {
             }
         }
 
-        item.addView(icon)
-        item.addView(label)
+        item.addView(
+            icon,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+            }
+        )
+        item.addView(
+            label,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        )
         item.addView(
             indicator,
             LinearLayout.LayoutParams(ui.dp(26), ui.dp(3)).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
                 topMargin = ui.dp(3)
             }
         )
@@ -630,19 +682,19 @@ class MainActivity : Activity() {
         settingsContent.addView(settingStatRow("ROM folders", "${folders.size}"))
         settingsContent.addView(settingStatRow("Platforms", activePlatforms))
 
-        settingsContent.addView(sectionHeader("Appearance"))
+        settingsContent.addView(sectionHeader("Wallpaper"))
         settingsContent.addView(
             settingActionRow(
-                "Grid columns",
-                "$gridColumns columns"
-            ) { anchor -> showGridMenu(anchor) },
+                "Library wallpaper",
+                if (store.loadWallpaper().isNotBlank()) "Custom image" else "Dark Forest default"
+            ) { startWallpaperPicker() },
             rowSpacing()
         )
         settingsContent.addView(
             settingActionRow(
-                "Sort by",
-                sortMode.label
-            ) { anchor -> showSortMenu(anchor) },
+                "Reset wallpaper",
+                "Back to default"
+            ) { resetWallpaper() },
             rowSpacing()
         )
 
@@ -660,8 +712,8 @@ class MainActivity : Activity() {
         )
 
         settingsContent.addView(sectionHeader("About"))
-        settingsContent.addView(settingStatRow("Version", "0.1.0 Alpha"))
-        settingsContent.addView(settingStatRow("Build", "Development 01"))
+        settingsContent.addView(settingStatRow("Version", "0.2.0 Alpha"))
+        settingsContent.addView(settingStatRow("Build", "Development 02"))
         settingsContent.addView(settingStatRow("Theme", "Dark Forest"))
         settingsContent.addView(settingStatRow("Layout", "Physical Case Grid"))
     }
@@ -739,6 +791,149 @@ class MainActivity : Activity() {
             isClickable = true
             isFocusable = true
             setOnClickListener { startRestoreFlow() }
+        }
+    }
+
+    private fun applyLibraryWallpaper() {
+        val path = store.loadWallpaper()
+        if (path.isBlank()) {
+            wallpaperView?.visibility = View.GONE
+            rootColumn.setBackgroundColor(UiColors.background)
+            return
+        }
+
+        val cached = CoverManager.getCachedBitmap(path)
+        if (cached != null) {
+            showWallpaper(cached)
+            return
+        }
+
+        CoverManager.loadBitmapAsync(this, path, executor) { bitmap ->
+            if (isFinishing || isDestroyed) return@loadBitmapAsync
+            if (bitmap != null) {
+                showWallpaper(bitmap)
+            }
+        }
+    }
+
+    private fun showWallpaper(bitmap: Bitmap) {
+        rootColumn.setBackgroundColor(Color.TRANSPARENT)
+        wallpaperView?.apply {
+            visibility = View.VISIBLE
+            setImageBitmap(bitmap)
+        }
+    }
+
+    private fun startWallpaperPicker() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "image/*"
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        try {
+            @Suppress("DEPRECATION")
+            startActivityForResult(intent, REQ_PICK_WALLPAPER)
+        } catch (_: Exception) {
+            message("Image picker unavailable.")
+        }
+    }
+
+    private fun handleWallpaperPicked(uri: Uri) {
+        val previous = store.loadWallpaper()
+        val progress = AlertDialog.Builder(this)
+            .setTitle("Setting wallpaper")
+            .setMessage("Resizing image…")
+            .setCancelable(false)
+            .show()
+
+        executor.execute {
+            val saved = CoverManager.saveWallpaperImage(this, uri, previous)
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                progress.dismiss()
+                if (saved == null) {
+                    message("Unable to load selected image.")
+                    return@runOnUiThread
+                }
+                store.saveWallpaper(saved)
+                applyLibraryWallpaper()
+                if (currentPage == BottomNavTab.SETTINGS) {
+                    renderSettingsContent()
+                }
+                message("Library wallpaper updated.")
+            }
+        }
+    }
+
+    private fun resetWallpaper() {
+        val previous = store.loadWallpaper()
+        if (previous.isBlank()) {
+            message("Already using the default background.")
+            return
+        }
+        executor.execute {
+            CoverManager.deleteCover(this, previous)
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                store.clearWallpaper()
+                applyLibraryWallpaper()
+                if (currentPage == BottomNavTab.SETTINGS) {
+                    renderSettingsContent()
+                }
+                message("Wallpaper reset to default.")
+            }
+        }
+    }
+
+    private fun startBackgroundPicker(game: Game) {
+        pendingBackgroundGameId = game.id
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "image/*"
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        try {
+            @Suppress("DEPRECATION")
+            startActivityForResult(intent, REQ_PICK_BG_IMAGE)
+        } catch (_: Exception) {
+            pendingBackgroundGameId = null
+            message("Image picker unavailable.")
+        }
+    }
+
+    private fun handleBackgroundPicked(uri: Uri) {
+        val targetId = pendingBackgroundGameId
+        pendingBackgroundGameId = null
+        val targetGame = targetId?.let { id -> games.firstOrNull { it.id == id } }
+        if (targetGame == null) {
+            message("Game no longer in library.")
+            return
+        }
+
+        val previousPath = targetGame.backgroundPath
+        executor.execute {
+            val savedPath = CoverManager.saveBackgroundImage(
+                context = this,
+                sourceUri = uri,
+                gameId = targetGame.id,
+                previousPath = previousPath
+            )
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                if (savedPath == null) {
+                    message("Unable to load selected image.")
+                    return@runOnUiThread
+                }
+                if (games.none { it.id == targetGame.id }) {
+                    CoverManager.deleteCover(this, savedPath)
+                    return@runOnUiThread
+                }
+                targetGame.backgroundPath = savedPath
+                store.saveGames(games)
+                activeEditBgPreview?.let { renderEditBgPreview(it, targetGame) }
+                activeEditRemoveBgBtn?.visibility = View.VISIBLE
+                message("Background updated.")
+            }
         }
     }
 
@@ -1660,12 +1855,25 @@ class MainActivity : Activity() {
             if (requestCode == REQ_PICK_COVER_IMAGE) {
                 pendingCoverGameId = null
             }
+            if (requestCode == REQ_PICK_BG_IMAGE) {
+                pendingBackgroundGameId = null
+            }
             return
         }
         val uri = data?.data ?: return
 
         if (requestCode == REQ_PICK_COVER_IMAGE) {
             handleCoverPicked(uri)
+            return
+        }
+
+        if (requestCode == REQ_PICK_BG_IMAGE) {
+            handleBackgroundPicked(uri)
+            return
+        }
+
+        if (requestCode == REQ_PICK_WALLPAPER) {
+            handleWallpaperPicked(uri)
             return
         }
 
@@ -1904,10 +2112,129 @@ class MainActivity : Activity() {
         box.addView(buildSpineView(4))
     }
 
+    private fun renderEditBgPreview(box: FrameLayout, game: Game) {
+        box.removeAllViews()
+        box.tag = game.id
+        applyRoundedOutline(box, 6)
+        box.background = buildCaseBackground(6)
+        box.foreground = ui.rounded(Color.TRANSPARENT, 6, UiColors.border, 1)
+
+        val bgPath = game.backgroundPath
+        if (bgPath.isBlank()) {
+            box.addView(
+                ui.label("No background", 10f, UiColors.secondary).apply {
+                    gravity = Gravity.CENTER
+                },
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+            )
+            return
+        }
+
+        val cached = CoverManager.getCachedBitmap(bgPath)
+        if (cached != null) {
+            box.addView(
+                ImageView(this).apply {
+                    scaleType = ImageView.ScaleType.CENTER_CROP
+                    setImageBitmap(cached)
+                },
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+            )
+            return
+        }
+
+        box.addView(
+            ui.label("Loading…", 10f, UiColors.secondary).apply {
+                gravity = Gravity.CENTER
+            },
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        )
+        val img = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            visibility = View.GONE
+            tag = bgPath
+        }
+        box.addView(
+            img,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        )
+        CoverManager.loadBitmapAsync(this, bgPath, executor) { bitmap ->
+            if (isFinishing || isDestroyed) return@loadBitmapAsync
+            if (box.tag == game.id && img.tag == bgPath && bitmap != null) {
+                img.setImageBitmap(bitmap)
+                img.visibility = View.VISIBLE
+            }
+        }
+    }
+
     private fun openGame(game: Game) {
         val content = ui.column().apply {
             gravity = Gravity.CENTER_HORIZONTAL
             setPadding(ui.dp(22), ui.dp(20), ui.dp(22), ui.dp(22))
+        }
+
+        val bannerHost = FrameLayout(this)
+
+        fun showBanner(bitmap: Bitmap) {
+            if (isFinishing || isDestroyed) return
+            bannerHost.removeAllViews()
+            bannerHost.addView(
+                ImageView(this@MainActivity).apply {
+                    scaleType = ImageView.ScaleType.CENTER_CROP
+                    setImageBitmap(bitmap)
+                },
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+            )
+            bannerHost.addView(
+                View(this@MainActivity).apply {
+                    background = GradientDrawable(
+                        GradientDrawable.Orientation.TOP_BOTTOM,
+                        intArrayOf(Color.TRANSPARENT, Color.argb(175, 18, 22, 19))
+                    )
+                },
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+            )
+        }
+
+        val bgPath = game.backgroundPath
+        val bgCached = if (bgPath.isNotBlank()) CoverManager.getCachedBitmap(bgPath) else null
+
+        val pageColumn = ui.column()
+        if (bgPath.isNotBlank()) {
+            pageColumn.addView(
+                bannerHost,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ui.dp(150)
+                )
+            )
+            if (bgCached != null) {
+                showBanner(bgCached)
+            } else {
+                CoverManager.loadBitmapAsync(this, bgPath, executor) { bitmap ->
+                    if (isFinishing || isDestroyed) return@loadBitmapAsync
+                    if (bannerHost.isAttachedToWindow && bitmap != null) {
+                        showBanner(bitmap)
+                    }
+                }
+            }
         }
 
         val mediaHost = FrameLayout(this).apply {
@@ -2056,7 +2383,17 @@ class MainActivity : Activity() {
             )
         )
 
-        val scroll = ScrollView(this).apply { addView(content) }
+        if (bgPath.isNotBlank()) {
+            pageColumn.addView(
+                content,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                )
+            )
+        }
+
+        val scroll = ScrollView(this).apply { addView(if (bgPath.isNotBlank()) pageColumn else content) }
         dialog = AlertDialog.Builder(this)
             .setView(scroll)
             .setNegativeButton("Close", null)
@@ -2217,6 +2554,62 @@ class MainActivity : Activity() {
         coverSection.addView(coverPreview)
         coverSection.addView(coverActions)
 
+        val bgSection = ui.row().apply {
+            setPadding(0, ui.dp(6), 0, ui.dp(4))
+        }
+
+        val bgPreview = FrameLayout(this).apply {
+            layoutParams = LinearLayout.LayoutParams(ui.dp(96), ui.dp(60)).apply {
+                marginEnd = ui.dp(14)
+            }
+        }
+        renderEditBgPreview(bgPreview, game)
+
+        val bgActions = ui.column().apply {
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+
+        val chooseBgBtn = ui.label("Choose background image", 13f, UiColors.accent, true).apply {
+            gravity = Gravity.CENTER
+            background = ui.rounded(UiColors.muted, 8, UiColors.border, 1)
+            setPadding(ui.dp(12), ui.dp(9), ui.dp(12), ui.dp(9))
+            setOnClickListener { startBackgroundPicker(game) }
+        }
+
+        val removeBgBtn = ui.label("Remove background", 13f, UiColors.secondary, true).apply {
+            gravity = Gravity.CENTER
+            background = ui.rounded(UiColors.surface, 8, UiColors.border, 1)
+            setPadding(ui.dp(12), ui.dp(8), ui.dp(12), ui.dp(8))
+            visibility = if (game.backgroundPath.isNotBlank()) View.VISIBLE else View.GONE
+            setOnClickListener {
+                CoverManager.deleteCover(this@MainActivity, game.backgroundPath)
+                game.backgroundPath = ""
+                store.saveGames(games)
+                renderEditBgPreview(bgPreview, game)
+                visibility = View.GONE
+                message("Background removed.")
+            }
+        }
+
+        bgActions.addView(
+            chooseBgBtn,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        )
+        bgActions.addView(
+            removeBgBtn,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = ui.dp(6)
+            }
+        )
+        bgSection.addView(bgPreview)
+        bgSection.addView(bgActions)
+
         var chosenPlatform = normalizePlatform(game.platform)
         var chosenEmulator = game.emulatorPackage
 
@@ -2247,6 +2640,21 @@ class MainActivity : Activity() {
 
         content.addView(ui.label("Cover artwork", 13f, UiColors.accent))
         content.addView(coverSection)
+        content.addView(
+            ui.label("Background artwork", 13f, UiColors.accent).apply {
+                setPadding(0, ui.dp(14), 0, 0)
+            }
+        )
+        content.addView(bgSection)
+        content.addView(
+            ui.label(
+                "Shown behind the game details page. Any image is auto-resized.",
+                11f,
+                UiColors.secondary
+            ).apply {
+                setPadding(0, ui.dp(6), 0, 0)
+            }
+        )
         content.addView(
             ui.label("Game title", 13f, UiColors.accent).apply {
                 setPadding(0, ui.dp(14), 0, 0)
@@ -2314,6 +2722,8 @@ class MainActivity : Activity() {
         activeEditDialog = dialog
         activeEditCoverPreview = coverPreview
         activeEditRemoveCoverBtn = removeCoverBtn
+        activeEditBgPreview = bgPreview
+        activeEditRemoveBgBtn = removeBgBtn
         activeEditDescriptionInput = descriptionInput
 
         dialog.setOnDismissListener {
@@ -2321,6 +2731,8 @@ class MainActivity : Activity() {
                 activeEditDialog = null
                 activeEditCoverPreview = null
                 activeEditRemoveCoverBtn = null
+                activeEditBgPreview = null
+                activeEditRemoveBgBtn = null
                 activeEditDescriptionInput = null
                 activeEditGameId = null
             }
@@ -2340,6 +2752,7 @@ class MainActivity : Activity() {
             .setMessage("Remove ${game.title} from GameRack?\n\n$note")
             .setPositiveButton("Remove") { _, _ ->
                 CoverManager.deleteCover(this, game.coverPath)
+                CoverManager.deleteCover(this, game.backgroundPath)
                 games.remove(game)
                 store.saveGames(games)
                 refreshLibrary()
@@ -2379,6 +2792,7 @@ class MainActivity : Activity() {
                 folders = foldersSnapshot,
                 sortMode = sortMode,
                 gridColumns = gridColumns,
+                wallpaperPath = store.loadWallpaper(),
                 destination = destination
             )
 
@@ -2387,7 +2801,10 @@ class MainActivity : Activity() {
                 progress.dismiss()
                 result.fold(
                     onSuccess = { stats ->
-                        message("Backup saved: ${stats.gameCount} games, ${stats.coverCount} covers.")
+                        val parts = mutableListOf("${stats.gameCount} games")
+                        if (stats.coverCount > 0) parts.add("${stats.coverCount} covers")
+                        if (stats.backgroundCount > 0) parts.add("${stats.backgroundCount} backgrounds")
+                        message("Backup saved: ${parts.joinToString(", ")}.")
                     },
                     onFailure = { error ->
                         message("Backup failed: ${error.message ?: "unknown error"}")
@@ -2555,9 +2972,16 @@ class MainActivity : Activity() {
                 .map { it.coverPath }
                 .filter { it.isNotBlank() }
                 .toSet()
+            val keepBackgrounds = data.games
+                .map { it.backgroundPath }
+                .filter { it.isNotBlank() }
+                .toSet()
             games.forEach { game ->
                 if (game.coverPath.isNotBlank() && game.coverPath !in keepCovers) {
                     CoverManager.deleteCover(this, game.coverPath)
+                }
+                if (game.backgroundPath.isNotBlank() && game.backgroundPath !in keepBackgrounds) {
+                    CoverManager.deleteCover(this, game.backgroundPath)
                 }
             }
             games.clear()
@@ -2597,6 +3021,10 @@ class MainActivity : Activity() {
         adapter.notifyDataSetChanged()
 
         CoverManager.clearCaches()
+        if (data.wallpaperPath.isNotBlank()) {
+            store.saveWallpaper(data.wallpaperPath)
+        }
+        applyLibraryWallpaper()
         currentPage = BottomNavTab.LIBRARY
         showLibraryPage()
 
@@ -2622,6 +3050,8 @@ class MainActivity : Activity() {
         activeEditDialog = null
         activeEditCoverPreview = null
         activeEditRemoveCoverBtn = null
+        activeEditBgPreview = null
+        activeEditRemoveBgBtn = null
         activeEditDescriptionInput = null
         activeEditGameId = null
         unregisterSearchBackCallback()
