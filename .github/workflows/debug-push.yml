@@ -43,18 +43,18 @@ jobs:
           dependencyResolutionManagement { repositories { google(); mavenCentral() } }
           rootProject.name = "GameRack"
           include(":app")
-          EOF2
+EOF2
           cat > build.gradle.kts <<'EOF2'
           plugins {
               id("com.android.application") version "8.13.2" apply false
               id("org.jetbrains.kotlin.android") version "2.2.21" apply false
           }
-          EOF2
+EOF2
           cat > gradle.properties <<'EOF2'
           org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
           android.useAndroidX=true
           kotlin.code.style=official
-          EOF2
+EOF2
           cat > app/build.gradle.kts <<'EOF2'
           plugins {
               id("com.android.application")
@@ -71,7 +71,7 @@ jobs:
                   versionName = "debug"
               }
           }
-          EOF2
+EOF2
           cat > app/src/main/AndroidManifest.xml <<'EOF2'
           <?xml version="1.0" encoding="utf-8"?>
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
@@ -79,15 +79,15 @@ jobs:
                   <activity android:name=".MainActivity" android:exported="true" />
               </application>
           </manifest>
-          EOF2
+EOF2
           cat > app/src/main/res/values/styles.xml <<'EOF2'
           <resources><style name="AppTheme" parent="android:style/Theme.Material.NoActionBar" /></resources>
-          EOF2
+EOF2
           cat > app/src/main/res/drawable/ic_gamerack.xml <<'EOF2'
           <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
               <path android:fillColor="#121613" android:pathData="M0,0H24V24H0Z" />
           </vector>
-          EOF2
+EOF2
 
       - name: Compile (capture log)
         continue-on-error: true
