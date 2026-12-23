@@ -29,14 +29,14 @@ object BackupManager {
 
     private const val MANIFEST_ENTRY = "gamerack_backup.json"
     private const val COVER_ENTRY_PREFIX = "covers/"
-    private const val BACKGROUND_ENTRY_PREFIX = "backgrounds/"
+    private const val WALLPAPER_ENTRY_PREFIX = "wallpaper/"
+    private const val LEGACY_BACKGROUND_ENTRY_PREFIX = "backgrounds/"
     private const val MANIFEST_APP_ID = "GameRack"
 
     data class BackupStats(
         val gameCount: Int,
         val folderCount: Int,
-        val coverCount: Int,
-        val backgroundCount: Int
+        val coverCount: Int
     )
 
     data class RestoredBackup(
@@ -69,7 +69,6 @@ object BackupManager {
         destination: Uri
     ): Result<BackupStats> = runCatching {
         var coverCount = 0
-        var backgroundCount = 0
 
         context.contentResolver.openOutputStream(destination, "wt")?.use { rawStream ->
             ZipOutputStream(rawStream.buffered()).use { zip ->
@@ -88,18 +87,6 @@ object BackupManager {
                         obj.put("coverPath", "")
                     }
 
-                    val bgFile = CoverManager.coverFile(context, game.backgroundPath)
-                    if (bgFile != null && bgFile.isFile) {
-                        val entryName = "$BACKGROUND_ENTRY_PREFIX${game.backgroundPath}"
-                        zip.putNextEntry(ZipEntry(entryName))
-                        bgFile.inputStream().use { it.copyTo(zip) }
-                        zip.closeEntry()
-                        obj.put("backgroundPath", entryName)
-                        backgroundCount++
-                    } else {
-                        obj.put("backgroundPath", "")
-                    }
-
                     gamesArray.put(obj)
                 }
 
@@ -107,7 +94,7 @@ object BackupManager {
                 if (wallpaperPath.isNotBlank()) {
                     val wpFile = CoverManager.coverFile(context, wallpaperPath)
                     if (wpFile != null && wpFile.isFile) {
-                        val entryName = "$BACKGROUND_ENTRY_PREFIX$wallpaperPath"
+                        val entryName = "$WALLPAPER_ENTRY_PREFIX$wallpaperPath"
                         zip.putNextEntry(ZipEntry(entryName))
                         wpFile.inputStream().use { it.copyTo(zip) }
                         zip.closeEntry()
@@ -143,8 +130,7 @@ object BackupManager {
         BackupStats(
             gameCount = games.size,
             folderCount = folders.size,
-            coverCount = coverCount,
-            backgroundCount = backgroundCount
+            coverCount = coverCount
         )
     }
 
@@ -170,7 +156,6 @@ object BackupManager {
                     val obj = gamesArray.optJSONObject(i) ?: continue
                     val game = gameFromJson(obj) ?: continue
                     game.coverPath = sanitizeRestoredFileName(obj.optString("coverPath", ""))
-                    game.backgroundPath = sanitizeRestoredFileName(obj.optString("backgroundPath", ""))
                     if (restoredGames.none { it.id == game.id }) {
                         restoredGames.add(game)
                     }
@@ -210,7 +195,8 @@ object BackupManager {
                         val entry = zip.nextEntry ?: break
                         if (!entry.isDirectory && (
                             entry.name.startsWith(COVER_ENTRY_PREFIX) ||
-                                entry.name.startsWith(BACKGROUND_ENTRY_PREFIX)
+                                entry.name.startsWith(WALLPAPER_ENTRY_PREFIX) ||
+                                entry.name.startsWith(LEGACY_BACKGROUND_ENTRY_PREFIX)
                             )
                         ) {
                             restoredCovers += extractCoverEntry(coversDir, entry.name, zip, warnings)
@@ -226,13 +212,6 @@ object BackupManager {
                     if (file == null || !file.isFile) {
                         game.coverPath = ""
                         warnings.add("Cover missing for \"${game.title}\".")
-                    }
-                }
-                if (game.backgroundPath.isNotBlank()) {
-                    val file = CoverManager.coverFile(context, game.backgroundPath)
-                    if (file == null || !file.isFile) {
-                        game.backgroundPath = ""
-                        warnings.add("Background missing for \"${game.title}\".")
                     }
                 }
             }
@@ -311,10 +290,11 @@ object BackupManager {
     }
 
     private fun sanitizeRestoredFileName(raw: String): String {
-        val name = if (raw.startsWith(BACKGROUND_ENTRY_PREFIX)) {
-            raw.removePrefix(BACKGROUND_ENTRY_PREFIX)
-        } else {
-            raw.removePrefix(COVER_ENTRY_PREFIX)
+        val name = when {
+            raw.startsWith(WALLPAPER_ENTRY_PREFIX) -> raw.removePrefix(WALLPAPER_ENTRY_PREFIX)
+            raw.startsWith(LEGACY_BACKGROUND_ENTRY_PREFIX) ->
+                raw.removePrefix(LEGACY_BACKGROUND_ENTRY_PREFIX)
+            else -> raw.removePrefix(COVER_ENTRY_PREFIX)
         }
         if (name.isBlank() || name.contains('/') || name.contains('\\') || name.contains("..")) {
             return ""

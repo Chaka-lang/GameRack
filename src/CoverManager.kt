@@ -32,7 +32,6 @@ object CoverManager {
     private const val BG_MAX_SIDE = 1440
     private const val BG_QUALITY = 90
     private const val MAX_IMAGE_BYTES = 60L * 1024L * 1024L
-    const val BACKGROUND_FILE_PREFIX = "bg_"
     const val WALLPAPER_FILE_PREFIX = "wp_"
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -119,25 +118,6 @@ object CoverManager {
             quality = JPEG_QUALITY,
             previousPath = previousPath,
             cropToFit = true
-        )
-    }
-
-    fun saveBackgroundImage(
-        context: Context,
-        sourceUri: Uri,
-        gameId: String,
-        previousPath: String
-    ): String? {
-        return saveImageResized(
-            context = context,
-            sourceUri = sourceUri,
-            filePrefix = BACKGROUND_FILE_PREFIX,
-            gameId = gameId,
-            targetWidth = BG_MAX_SIDE,
-            targetHeight = BG_MAX_SIDE,
-            quality = BG_QUALITY,
-            previousPath = previousPath,
-            cropToFit = false
         )
     }
 
