@@ -17,13 +17,17 @@ data class MetadataCandidate(
     val title: String,
     val description: String = "",
     val coverUrls: List<String> = emptyList(),
-    val steamAppId: Int = 0
+    val steamAppId: Int = 0,
+    val wikiPageId: Int = 0
 )
 
 data class ResolvedMetadata(
     val title: String,
     val description: String,
-    val coverUrls: List<String>
+    val coverUrls: List<String>,
+    val developer: String = "",
+    val genre: String = "",
+    val releaseDate: String = ""
 )
 
 object MetadataFetcher {
@@ -58,6 +62,9 @@ object MetadataFetcher {
     fun resolveCandidate(candidate: MetadataCandidate): ResolvedMetadata {
         if (candidate.source == MetadataSource.STEAM && candidate.steamAppId > 0) {
             return resolveSteamDetails(candidate)
+        }
+        if (candidate.source == MetadataSource.WIKIPEDIA && candidate.wikiPageId > 0) {
+            return resolveWikipediaDetails(candidate)
         }
         return ResolvedMetadata(
             title = candidate.title,
@@ -126,6 +133,20 @@ object MetadataFetcher {
             val cleanDesc = trimDescription(stripHtml(rawDesc))
             val headerImage = data.optString("header_image", "").trim()
 
+            val developer = data.optJSONArray("developers")
+                ?.optString(0)
+                ?.trim()
+                .orEmpty()
+            val genre = data.optJSONArray("genres")
+                ?.optJSONObject(0)
+                ?.optString("description", "")
+                ?.trim()
+                .orEmpty()
+            val releaseDate = data.optJSONObject("release_date")
+                ?.optString("date", "")
+                ?.trim()
+                .orEmpty()
+
             val orderedUrls = mutableListOf<String>()
             deriveSteamVerticalUrl(headerImage, candidate.steamAppId)?.let {
                 orderedUrls.add(it)
@@ -137,11 +158,87 @@ object MetadataFetcher {
             ResolvedMetadata(
                 title = data.optString("name", candidate.title).ifBlank { candidate.title },
                 description = cleanDesc,
-                coverUrls = orderedUrls.distinct()
+                coverUrls = orderedUrls.distinct(),
+                developer = developer,
+                genre = genre,
+                releaseDate = releaseDate
             )
         } catch (_: Exception) {
             ResolvedMetadata(candidate.title, "", fallbackUrls)
         }
+    }
+
+    /**
+     * Best-effort Wikipedia infobox fetch: pulls the page wikitext and reads
+     * the developer and genre fields. Release dates use complex templates in
+     * wikitext, so they are intentionally not parsed here; Steam results
+     * provide them reliably.
+     */
+    private fun resolveWikipediaDetails(candidate: MetadataCandidate): ResolvedMetadata {
+        val fallback = ResolvedMetadata(
+            title = candidate.title,
+            description = candidate.description,
+            coverUrls = candidate.coverUrls
+        )
+
+        return try {
+            val url = "https://en.wikipedia.org/w/api.php" +
+                "?action=query&prop=revisions&rvslots=main&rvprop=content" +
+                "&pageids=${candidate.wikiPageId}&format=json"
+            val body = httpGetText(url) ?: return fallback
+
+            val page = JSONObject(body)
+                .optJSONObject("query")
+                ?.optJSONObject("pages")
+                ?.optJSONObject(candidate.wikiPageId.toString())
+                ?: return fallback
+            val revision = page.optJSONArray("revisions")?.optJSONObject(0) ?: return fallback
+            val slots = revision.optJSONObject("slots")
+            val wikitext = (slots?.optString("*", "") ?: "")
+                .ifBlank { revision.optString("*", "") }
+            if (wikitext.isBlank()) return fallback
+
+            ResolvedMetadata(
+                title = candidate.title,
+                description = candidate.description,
+                coverUrls = candidate.coverUrls,
+                developer = wikiInfoboxValue(wikitext, "developer"),
+                genre = wikiInfoboxValue(wikitext, "genre")
+            )
+        } catch (_: Exception) {
+            fallback
+        }
+    }
+
+    private fun wikiInfoboxValue(wikitext: String, field: String): String {
+        val regex = Regex(
+            "\\|\\s*${field}\\s*=\\s*(.*?)(?=\\n\\s*\\||\\n}}|\\n\\s*}})",
+            setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+        )
+        val raw = regex.find(wikitext)?.groupValues?.get(1) ?: return ""
+        val cleaned = cleanWikiMarkup(raw)
+        return cleaned.take(80)
+    }
+
+    private fun cleanWikiMarkup(raw: String): String {
+        var value = raw
+        value = value.replace(Regex("<ref[^>]*/>"), "")
+        value = value.replace(Regex("<ref[^>]*>.*?</ref>", RegexOption.DOT_MATCHES_ALL), "")
+        value = value.replace(Regex("<!--.*?-->", RegexOption.DOT_MATCHES_ALL), "")
+        while (true) {
+            val close = value.indexOf("}}")
+            if (close == -1) break
+            val open = value.lastIndexOf("{{", close)
+            if (open == -1) break
+            value = value.substring(0, open) + value.substring(close + 2)
+        }
+        value = value.replace(Regex("\\[\\[[^\\]|]*\\|([^\\]]*)]]"), "$1")
+        value = value.replace(Regex("\\[\\[([^\\]]*)]]"), "$1")
+        value = value.replace("'''", "").replace("''", "")
+        value = value.replace(Regex("<br ?/?>"), ", ")
+        value = value.replace(Regex("\\n\\s*\\*+\\s*"), ", ")
+        value = value.replace(Regex("\\[[^\\]]*[^\\]]\\]"), "")
+        return value.replace(Regex("\\s+"), " ").trim(' ', ',', ';', '|')
     }
 
     private fun searchWikipedia(query: String): List<MetadataCandidate> {
@@ -176,7 +273,8 @@ object MetadataFetcher {
                         source = MetadataSource.WIKIPEDIA,
                         title = title,
                         description = extract,
-                        coverUrls = urls
+                        coverUrls = urls,
+                        wikiPageId = id
                     )
                 )
             }

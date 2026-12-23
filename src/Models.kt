@@ -134,9 +134,9 @@ val DETAILS_STYLE_LABELS = listOf(
 )
 
 val DETAILS_STYLE_DESCRIPTIONS = listOf(
-    "Blurred artwork with the standard dark green fade. The original GameRack look.",
-    "Sharp artwork with a glossy shine sweep and a deep drop shadow under the case.",
-    "Backdrop and Play button tinted with the game's dominant artwork color."
+    "Standard dark green details window. The original GameRack look.",
+    "Glossy shine on the cover and a deep drop shadow under the case.",
+    "Window and Play button tinted with the cover's dominant color."
 )
 
 data class Game(
@@ -150,7 +150,9 @@ data class Game(
     val romUri: String = "",
     var emulatorPackage: String = "",
     var coverPath: String = "",
-    var backgroundPath: String = ""
+    var developer: String = "",
+    var genre: String = "",
+    var releaseDate: String = ""
 )
 
 data class PlatformFolder(
@@ -171,7 +173,9 @@ fun gameToJson(game: Game): JSONObject {
         put("romUri", game.romUri)
         put("emulatorPackage", game.emulatorPackage)
         put("coverPath", game.coverPath)
-        put("backgroundPath", game.backgroundPath)
+        put("developer", game.developer)
+        put("genre", game.genre)
+        put("releaseDate", game.releaseDate)
     }
 }
 
@@ -197,7 +201,9 @@ fun gameFromJson(item: JSONObject): Game? {
         romUri = item.optString("romUri", ""),
         emulatorPackage = item.optString("emulatorPackage", ""),
         coverPath = item.optString("coverPath", ""),
-        backgroundPath = item.optString("backgroundPath", "")
+        developer = item.optString("developer", ""),
+        genre = item.optString("genre", ""),
+        releaseDate = item.optString("releaseDate", "")
     )
 }
 
