@@ -726,8 +726,8 @@ class MainActivity : Activity() {
         )
 
         settingsContent.addView(sectionHeader("About"))
-        settingsContent.addView(settingStatRow("Version", "0.2.5 Alpha"))
-        settingsContent.addView(settingStatRow("Build", "Development 07"))
+        settingsContent.addView(settingStatRow("Version", "0.2.6 Alpha"))
+        settingsContent.addView(settingStatRow("Build", "Development 08"))
         settingsContent.addView(settingStatRow("Theme", "Dark Forest"))
         settingsContent.addView(settingStatRow("Layout", "Physical Case Grid"))
     }
@@ -2421,7 +2421,7 @@ class MainActivity : Activity() {
 
         fun applyThemedWindow(accent: Int) {
             dialog.window?.setBackgroundDrawable(
-                DetailsThemes.windowBackground(detailsStyle, accent, ui.dp(22))
+                DetailsThemes.windowBackground(detailsStyle, accent, ui.dp(22), resources)
             )
             playButton?.let { btn ->
                 btn.background = ui.rounded(

@@ -1,29 +1,70 @@
 package com.gamerack.launcher
 
+import android.content.res.Resources
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.BitmapShader
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ColorFilter
 import android.graphics.LinearGradient
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PixelFormat
-import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.drawable.Drawable
 
 /**
  * Themed window backdrops and Play-button styling for the game details
- * dialog. Everything is drawn once with plain Canvas calls - no bitmaps,
- * no animation - so all three themes stay light on low-end phones.
+ * dialog. Backdrops use the bundled artwork photos (drawable-nodpi) with a
+ * center-crop fit, rounded corners and a soft bottom scrim so the text
+ * stays readable. Everything is static - no bitmaps drawn per frame, no
+ * animation - so all three themes stay light on low-end phones.
  */
 object DetailsThemes {
 
-    fun windowBackground(style: Int, accent: Int, cornerRadiusPx: Int): Drawable {
+    fun windowBackground(
+        style: Int,
+        accent: Int,
+        cornerRadiusPx: Int,
+        resources: Resources
+    ): Drawable {
         return when (style) {
-            DETAILS_STYLE_GLOSS -> NovaWaveBackdrop(cornerRadiusPx)
-            DETAILS_STYLE_ACCENT -> GreenPulseBackdrop(cornerRadiusPx, accent)
-            else -> ForestBackdrop(cornerRadiusPx)
+            DETAILS_STYLE_GLOSS -> PhotoBackdrop(
+                resources,
+                cornerRadiusPx,
+                R.drawable.details_bg_nova,
+                uniformDim = Color.argb(46, 2, 6, 14),
+                bottomScrim = Color.argb(165, 3, 7, 18)
+            )
+            DETAILS_STYLE_ACCENT -> PhotoBackdrop(
+                resources,
+                cornerRadiusPx,
+                R.drawable.details_bg_pulse,
+                uniformDim = Color.argb(40, 1, 6, 2),
+                bottomScrim = Color.argb(170, 2, 8, 3)
+            )
+            else -> PhotoBackdrop(
+                resources,
+                cornerRadiusPx,
+                R.drawable.details_bg_forest,
+                uniformDim = Color.argb(42, 4, 8, 5),
+                bottomScrim = Color.argb(170, 5, 9, 6)
+            )
+        }
+    }
+
+    private val photoCache = HashMap<Int, Bitmap>()
+
+    /** Decodes a bundled backdrop photo once and caches it for reuse. */
+    fun photoFor(resources: Resources, resId: Int): Bitmap {
+        synchronized(photoCache) {
+            photoCache[resId]?.let { return it }
+            val bitmap = BitmapFactory.decodeResource(resources, resId)
+            photoCache[resId] = bitmap
+            return bitmap
         }
     }
 
@@ -70,92 +111,68 @@ object DetailsThemes {
     }
 }
 
-private abstract class ThemedBackdrop(
-    private val cornerRadiusPx: Int
+/**
+ * A photo backdrop that fills the details window using the classic
+ * center-crop fit: the photo is scaled uniformly until it covers the whole
+ * window, then centered so the artwork never stretches or distorts.
+ * Rounded corners follow the dialog radius and a soft bottom scrim keeps
+ * the description text readable on bright artwork.
+ */
+private class PhotoBackdrop(
+    private val resources: Resources,
+    private val cornerRadiusPx: Int,
+    private val photoRes: Int,
+    private val uniformDim: Int,
+    private val bottomScrim: Int
 ) : Drawable() {
 
-    protected val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-
-    protected fun w(): Float = bounds.width().toFloat()
-    protected fun h(): Float = bounds.height().toFloat()
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val matrix = Matrix()
+    private val clip = Path()
 
     override fun draw(canvas: Canvas) {
-        val save = canvas.save()
-        canvas.clipPath(clipPath())
-        drawBackdrop(canvas)
-        canvas.restoreToCount(save)
-        paint.shader = null
-        paint.style = Paint.Style.FILL
-    }
+        val width = bounds.width().toFloat()
+        val height = bounds.height().toFloat()
+        if (width <= 0f || height <= 0f) return
 
-    protected abstract fun drawBackdrop(canvas: Canvas)
+        val bitmap = DetailsThemes.photoFor(resources, photoRes)
+        val scale = maxOf(width / bitmap.width, height / bitmap.height)
 
-    private fun clipPath(): Path {
-        val path = Path()
-        path.addRoundRect(
-            RectF(0f, 0f, w(), h()),
+        matrix.reset()
+        matrix.setScale(scale, scale)
+        matrix.postTranslate(
+            (width - bitmap.width * scale) / 2f,
+            (height - bitmap.height * scale) / 2f
+        )
+
+        val shader = BitmapShader(bitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+        shader.setLocalMatrix(matrix)
+        paint.shader = shader
+
+        clip.reset()
+        clip.addRoundRect(
+            RectF(0f, 0f, width, height),
             cornerRadiusPx.toFloat(),
             cornerRadiusPx.toFloat(),
             Path.Direction.CW
         )
-        return path
-    }
+        val save = canvas.save()
+        canvas.clipPath(clip)
+        canvas.drawRect(0f, 0f, width, height, paint)
 
-    protected fun verticalShader(top: Int, bottom: Int): LinearGradient {
-        return LinearGradient(
-            0f, 0f, 0f, h(),
-            top, bottom,
-            Shader.TileMode.CLAMP
-        )
-    }
-
-    protected fun fillRect(canvas: Canvas) {
-        canvas.drawRect(0f, 0f, w(), h(), paint)
-    }
-
-    protected fun radialGlow(canvas: Canvas, cx: Float, cy: Float, radius: Float, color: Int) {
-        paint.shader = RadialGradient(
-            cx, cy, radius,
-            color,
-            Color.TRANSPARENT,
-            Shader.TileMode.CLAMP
-        )
-        fillRect(canvas)
         paint.shader = null
-    }
+        paint.color = uniformDim
+        canvas.drawRect(0f, 0f, width, height, paint)
 
-    protected fun wavePath(
-        startY: Float,
-        amplitude: Float,
-        wavelength: Float,
-        phase: Float
-    ): Path {
-        val path = Path()
-        val segments = 48
-        var i = 0
-        while (i <= segments) {
-            val x = w() * i / segments
-            val y = startY + amplitude * Math.sin((x / wavelength + phase).toDouble()).toFloat()
-            if (i == 0) {
-                path.moveTo(x, y)
-            } else {
-                path.lineTo(x, y)
-            }
-            i++
-        }
-        path.lineTo(w(), h())
-        path.lineTo(0f, h())
-        path.close()
-        return path
-    }
+        paint.shader = LinearGradient(
+            0f, height * 0.45f, 0f, height,
+            Color.TRANSPARENT, bottomScrim,
+            Shader.TileMode.CLAMP
+        )
+        canvas.drawRect(0f, 0f, width, height, paint)
+        paint.shader = null
 
-    protected fun strokePaint(color: Int, widthPx: Float): Paint {
-        return Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeCap = Paint.Cap.ROUND
-            strokeWidth = widthPx
-            this.color = color
-        }
+        canvas.restoreToCount(save)
     }
 
     override fun setAlpha(alpha: Int) {}
@@ -164,192 +181,4 @@ private abstract class ThemedBackdrop(
 
     @Deprecated("Deprecated in Java")
     override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
-}
-
-/** Dark Forest: pine silhouettes, soft mist and a faint moon glow. */
-private class ForestBackdrop(cornerRadiusPx: Int) : ThemedBackdrop(cornerRadiusPx) {
-
-    override fun drawBackdrop(canvas: Canvas) {
-        paint.shader = verticalShader(
-            Color.parseColor("#1D281E"),
-            Color.parseColor("#0A0E0A")
-        )
-        fillRect(canvas)
-
-        radialGlow(
-            canvas,
-            w() * 0.76f, h() * 0.14f, w() * 0.5f,
-            Color.argb(42, 154, 203, 158)
-        )
-
-        paint.shader = LinearGradient(
-            0f, h() * 0.42f, 0f, h() * 0.80f,
-            Color.TRANSPARENT,
-            Color.argb(30, 154, 203, 158),
-            Shader.TileMode.CLAMP
-        )
-        fillRect(canvas)
-        paint.shader = null
-
-        paint.color = Color.argb(205, 22, 30, 22)
-        canvas.drawPath(treeLine(h() * 0.90f, h() * 0.06f, h() * 0.15f, w() / 13f, 2.1f), paint)
-
-        paint.color = Color.argb(235, 14, 19, 14)
-        canvas.drawPath(treeLine(h() * 0.99f, h() * 0.04f, h() * 0.11f, w() / 9f, 0.4f), paint)
-    }
-
-    private fun treeLine(baseY: Float, minH: Float, maxH: Float, step: Float, seed: Float): Path {
-        val path = Path()
-        path.moveTo(0f, baseY)
-        var x = 0f
-        var i = 0
-        while (x < w()) {
-            val peak = baseY - (minH + (Math.sin(seed + i * 1.7).toFloat() * 0.5f + 0.5f) * (maxH - minH))
-            path.lineTo(x + step / 2f, peak)
-            path.lineTo(x + step, baseY)
-            x += step
-            i++
-        }
-        path.lineTo(w(), h())
-        path.lineTo(0f, h())
-        path.close()
-        return path
-    }
-}
-
-/** Nova Wave: deep blue play-inspired window with glowing waves and floating face-button shapes. */
-private class NovaWaveBackdrop(cornerRadiusPx: Int) : ThemedBackdrop(cornerRadiusPx) {
-
-    override fun drawBackdrop(canvas: Canvas) {
-        paint.shader = verticalShader(
-            Color.parseColor("#152845"),
-            Color.parseColor("#05080F")
-        )
-        fillRect(canvas)
-
-        radialGlow(
-            canvas,
-            w() * 0.22f, h() * 0.04f, w() * 0.65f,
-            Color.argb(52, 80, 128, 190)
-        )
-
-        paint.color = Color.argb(85, 43, 84, 133)
-        canvas.drawPath(wavePath(h() * 0.60f, h() * 0.05f, w() * 0.9f, 0.8f), paint)
-
-        paint.color = Color.argb(64, 62, 110, 168)
-        canvas.drawPath(wavePath(h() * 0.73f, h() * 0.055f, w() * 0.7f, 2.1f), paint)
-
-        paint.color = Color.argb(42, 128, 172, 220)
-        canvas.drawPath(wavePath(h() * 0.87f, h() * 0.04f, w() * 1.1f, 3.6f), paint)
-
-        drawShapeGlyphs(canvas)
-    }
-
-    private fun drawShapeGlyphs(canvas: Canvas) {
-        val stroke = strokePaint(
-            Color.argb(72, 156, 195, 234),
-            (w() / 140f).coerceIn(2f, 5f)
-        )
-        val size = w() * 0.052f
-
-        canvas.drawCircle(w() * 0.87f, h() * 0.13f, size, stroke)
-
-        val tx = w() * 0.11f
-        val ty = h() * 0.27f
-        val triangle = Path().apply {
-            moveTo(tx, ty - size)
-            lineTo(tx + size * 0.9f, ty + size * 0.7f)
-            lineTo(tx - size * 0.9f, ty + size * 0.7f)
-            close()
-        }
-        canvas.drawPath(triangle, stroke)
-
-        val sx = w() * 0.82f
-        val sy = h() * 0.40f
-        canvas.drawRoundRect(
-            RectF(sx - size, sy - size, sx + size, sy + size),
-            size * 0.28f, size * 0.28f, stroke
-        )
-
-        val cx = w() * 0.06f
-        val cy = h() * 0.62f
-        canvas.drawLine(cx - size, cy - size, cx + size, cy + size, stroke)
-        canvas.drawLine(cx + size, cy - size, cx - size, cy + size, stroke)
-    }
-}
-
-/** Green Pulse: vivid green waves and button glyphs, tinted by the cover's dominant color. */
-private class GreenPulseBackdrop(
-    cornerRadiusPx: Int,
-    accent: Int
-) : ThemedBackdrop(cornerRadiusPx) {
-
-    private val base = DetailsThemes.blend(
-        accent,
-        Color.parseColor("#107C10"),
-        0.45f
-    )
-
-    override fun drawBackdrop(canvas: Canvas) {
-        paint.shader = verticalShader(
-            DetailsThemes.shade(base, 0.26f, 0.9f),
-            DetailsThemes.shade(base, 0.10f, 0.9f)
-        )
-        fillRect(canvas)
-
-        radialGlow(
-            canvas,
-            w() * 0.18f, h() * 0.06f, w() * 0.6f,
-            Color.argb(60, Color.red(base), Color.green(base), Color.blue(base))
-        )
-
-        val light = DetailsThemes.blend(base, Color.WHITE, 0.30f)
-        paint.color = Color.argb(78, Color.red(light), Color.green(light), Color.blue(light))
-        canvas.drawPath(wavePath(h() * 0.58f, h() * 0.05f, w() * 0.85f, 0.6f), paint)
-
-        paint.color = Color.argb(52, Color.red(base), Color.green(base), Color.blue(base))
-        canvas.drawPath(wavePath(h() * 0.72f, h() * 0.06f, w() * 0.7f, 2.4f), paint)
-
-        paint.color = Color.argb(96, 224, 240, 224)
-        canvas.drawPath(wavePath(h() * 0.85f, h() * 0.035f, w() * 1.0f, 4.0f), paint)
-
-        drawButtonGlyphs(canvas)
-    }
-
-    private fun drawButtonGlyphs(canvas: Canvas) {
-        val ink = DetailsThemes.blend(base, Color.WHITE, 0.45f)
-        val stroke = strokePaint(
-            Color.argb(85, Color.red(ink), Color.green(ink), Color.blue(ink)),
-            (w() / 150f).coerceIn(2f, 5f)
-        )
-        val text = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.FILL
-            textAlign = Paint.Align.CENTER
-            textSize = w() * 0.045f
-            color = Color.argb(95, Color.red(ink), Color.green(ink), Color.blue(ink))
-        }
-        val r = w() * 0.040f
-
-        val cells = listOf(
-            (w() * 0.82f to h() * 0.16f) to "B",
-            (w() * 0.90f to h() * 0.24f) to "A",
-            (w() * 0.74f to h() * 0.24f) to "X",
-            (w() * 0.82f to h() * 0.32f) to "Y"
-        )
-        cells.forEach { (point, letter) ->
-            canvas.drawCircle(point.first, point.second, r, stroke)
-            canvas.drawText(letter, point.first, point.second + text.textSize * 0.35f, text)
-        }
-
-        val arc = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeCap = Paint.Cap.ROUND
-            strokeWidth = (w() / 90f).coerceIn(3f, 8f)
-            color = Color.argb(70, Color.red(ink), Color.green(ink), Color.blue(ink))
-        }
-        canvas.drawArc(
-            RectF(-w() * 0.25f, h() * 0.68f, w() * 0.45f, h() * 1.25f),
-            170f, 110f, false, arc
-        )
-    }
 }
