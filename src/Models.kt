@@ -134,9 +134,9 @@ val DETAILS_STYLE_LABELS = listOf(
 )
 
 val DETAILS_STYLE_DESCRIPTIONS = listOf(
-    "Deep green window with layered pine silhouettes, soft mist and a faint moon glow. The original GameRack look.",
-    "Play-inspired deep blue window with glowing waves and floating face-button shapes, plus a glossy cover shine.",
-    "Xbox-inspired green waves and button glyphs, tinted by the cover's dominant color."
+    "Misty pine forest under a faint green moon, painted over its own bundled artwork. The original GameRack look.",
+    "Play-inspired deep blue artwork with flowing waves and floating face-button glyphs, plus a glossy cover shine.",
+    "Xbox-inspired neon green artwork with glowing A-B-X-Y buttons; the Play button takes the cover's dominant color."
 )
 
 data class Game(

@@ -1,5 +1,13 @@
 name: Build GameRack APK
 
+# Builds a signed release APK. Signing uses the repository's encrypted
+# keystore package (assets/signing/gamerack-signing.tar.enc).
+#
+# Requires one repository secret (Settings > Secrets and variables > Actions):
+#   GAMERACK_KEYSTORE_KEY - passphrase that decrypts the signing package.
+# Keep it private. Losing it means the release signature is lost and future
+# updates would need a reinstall.
+
 on:
   workflow_dispatch:
   push:
@@ -8,6 +16,7 @@ on:
     paths:
       - 'src/**/*.kt'
       - 'MainActivity.kt'
+      - 'assets/**'
       - '.github/workflows/build.yml'
 
 permissions:
@@ -51,17 +60,47 @@ jobs:
         with:
           gradle-version: '8.13'
 
+      - name: Restore signing keystore
+        env:
+          GAMERACK_KEYSTORE_KEY: ${{ secrets.GAMERACK_KEYSTORE_KEY }}
+        run: |
+          if [ -z "$GAMERACK_KEYSTORE_KEY" ]; then
+            echo "::error::Repository secret GAMERACK_KEYSTORE_KEY is missing. Add it under Settings > Secrets and variables > Actions."
+            exit 1
+          fi
+
+          if ! openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 \
+              -in assets/signing/gamerack-signing.tar.enc \
+              -pass env:GAMERACK_KEYSTORE_KEY \
+              -out "$RUNNER_TEMP/signing.tar.gz"; then
+            echo "::error::Could not decrypt the signing package. Check that the GAMERACK_KEYSTORE_KEY secret matches exactly."
+            exit 1
+          fi
+
+          mkdir -p "$RUNNER_TEMP/signing"
+          tar -xzf "$RUNNER_TEMP/signing.tar.gz" -C "$RUNNER_TEMP/signing"
+
+          echo "KEYSTORE_FILE=$RUNNER_TEMP/signing/gamerack.keystore" >> "$GITHUB_ENV"
+          echo "KEYSTORE_PASSWORD=$(cat "$RUNNER_TEMP/signing/keystore-password.txt")" >> "$GITHUB_ENV"
+          echo "KEY_ALIAS=gamerack" >> "$GITHUB_ENV"
+          echo "KEY_PASSWORD=$(cat "$RUNNER_TEMP/signing/keystore-password.txt")" >> "$GITHUB_ENV"
+
       - name: Create Android project
         run: |
           mkdir -p app/src/main/java/com/gamerack/launcher
           mkdir -p app/src/main/res/values
           mkdir -p app/src/main/res/drawable
+          mkdir -p app/src/main/res/drawable-nodpi
 
           if [ -d "src" ] && ls src/*.kt >/dev/null 2>&1; then
             cp src/*.kt app/src/main/java/com/gamerack/launcher/
           else
             cp MainActivity.kt app/src/main/java/com/gamerack/launcher/MainActivity.kt
           fi
+
+          cp assets/details/details_bg_forest.jpg app/src/main/res/drawable-nodpi/details_bg_forest.jpg
+          cp assets/details/details_bg_nova.jpg app/src/main/res/drawable-nodpi/details_bg_nova.jpg
+          cp assets/details/details_bg_pulse.jpg app/src/main/res/drawable-nodpi/details_bg_pulse.jpg
 
           cat > settings.gradle.kts <<'EOF'
           pluginManagement {
@@ -96,7 +135,7 @@ jobs:
           kotlin.code.style=official
           EOF
 
-          cat > app/build.gradle.kts <<'EOF'
+          cat > app/build.gradle.kts <<EOF
           plugins {
               id("com.android.application")
               id("org.jetbrains.kotlin.android")
@@ -110,8 +149,24 @@ jobs:
                   applicationId = "com.gamerack.launcher"
                   minSdk = 26
                   targetSdk = 36
-                  versionCode = 1
-                  versionName = "0.2.5-alpha01"
+                  versionCode = ${GITHUB_RUN_NUMBER:-28}
+                  versionName = "0.2.6-alpha01"
+              }
+
+              signingConfigs {
+                  create("release") {
+                      storeFile = file(System.getenv("KEYSTORE_FILE") ?: "gamerack.keystore")
+                      storePassword = System.getenv("KEYSTORE_PASSWORD") ?: ""
+                      keyAlias = System.getenv("KEY_ALIAS") ?: "gamerack"
+                      keyPassword = System.getenv("KEY_PASSWORD") ?: ""
+                  }
+              }
+
+              buildTypes {
+                  getByName("release") {
+                      isMinifyEnabled = false
+                      signingConfig = signingConfigs.getByName("release")
+                  }
               }
 
               compileOptions {
@@ -231,16 +286,16 @@ jobs:
 
       - name: Compile Android APK
         run: |
-          gradle :app:assembleDebug --no-daemon --stacktrace
+          gradle :app:assembleRelease --no-daemon --stacktrace
 
       - name: Prepare GameRack APK
         run: |
-          cp app/build/outputs/apk/debug/app-debug.apk GameRack-v0.2.5-alpha01.apk
+          cp app/build/outputs/apk/release/app-release.apk GameRack-v0.2.6-alpha01.apk
 
       - name: Upload GameRack APK
         uses: actions/upload-artifact@v6
         with:
-          name: GameRack-v0.2.5-alpha01
-          path: GameRack-v0.2.5-alpha01.apk
+          name: GameRack-v0.2.6-alpha01
+          path: GameRack-v0.2.6-alpha01.apk
           retention-days: 14
           if-no-files-found: error
