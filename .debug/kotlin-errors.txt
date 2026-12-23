@@ -1,2 +1,0 @@
-e: file:///home/runner/work/GameRack/GameRack/app/src/main/java/com/gamerack/launcher/DetailsThemes.kt:79:39 Function invocation 'width()' expected.
-e: file:///home/runner/work/GameRack/GameRack/app/src/main/java/com/gamerack/launcher/DetailsThemes.kt:80:39 Function invocation 'height()' expected.

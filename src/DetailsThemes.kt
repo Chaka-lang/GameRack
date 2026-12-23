@@ -76,8 +76,8 @@ private abstract class ThemedBackdrop(
 
     protected val paint = Paint(Paint.ANTI_ALIAS_FLAG)
 
-    protected fun w(): Float = bounds.width.toFloat()
-    protected fun h(): Float = bounds.height.toFloat()
+    protected fun w(): Float = bounds.width().toFloat()
+    protected fun h(): Float = bounds.height().toFloat()
 
     override fun draw(canvas: Canvas) {
         val save = canvas.save()
