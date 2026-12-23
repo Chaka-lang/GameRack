@@ -49,12 +49,15 @@ jobs:
             tail -c 20000 compile-log.txt
           } | head -c 60000 > "$GITHUB_STEP_SUMMARY"
 
-      - uses: actions/upload-artifact@v6
+      - name: Publish compile log to branch
         if: always()
-        with:
-          name: compile-logs
-          path: |
-            compile-log.txt
-            kotlin-errors.txt
-          retention-days: 7
-          if-no-files-found: warn
+        run: |
+          git config user.name "debug-bot"
+          git config user.email "debug-bot@users.noreply.github.com"
+          git checkout arena/dd4a1696-gamerack 2>/dev/null || true
+          mkdir -p .debug
+          cp compile-log.txt .debug/compile-log.txt || true
+          cp kotlin-errors.txt .debug/kotlin-errors.txt || true
+          git add .debug/ || true
+          git commit -m "debug log [skip ci]" || true
+          git push origin HEAD:arena/dd4a1696-gamerack || true
