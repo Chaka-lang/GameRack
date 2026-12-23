@@ -99,6 +99,7 @@ class MainActivity : Activity() {
     private var isSearchActive = false
     private var sortMode = SortMode.NAME_ASC
     private var gridColumns = 3
+    private var detailsStyle = DETAILS_STYLE_DEFAULT
     private var backCallback: Any? = null
 
     private var pendingFolderPlatform = "PSP"
@@ -125,6 +126,7 @@ class MainActivity : Activity() {
         store = LibraryStore(this)
         sortMode = store.loadSortMode()
         gridColumns = store.loadGridColumns()
+        detailsStyle = store.loadDetailsStyle()
 
         if (savedInstanceState != null) {
             selectedPlatform = savedInstanceState.getString("selected_platform") ?: "Android"
@@ -699,6 +701,24 @@ class MainActivity : Activity() {
             rowSpacing()
         )
 
+        settingsContent.addView(sectionHeader("Details style"))
+        settingsContent.addView(
+            settingActionRow(
+                "Game details style",
+                DETAILS_STYLE_LABELS.getOrElse(detailsStyle) { DETAILS_STYLE_LABELS[0] }
+            ) { showDetailsStyleDialog() },
+            rowSpacing()
+        )
+        settingsContent.addView(
+            ui.label(
+                "How the background of the game details window looks. Works with any chosen background or cover artwork.",
+                11f,
+                UiColors.secondary
+            ).apply {
+                setPadding(ui.dp(2), ui.dp(10), ui.dp(2), 0)
+            }
+        )
+
         settingsContent.addView(sectionHeader("Library data"))
         settingsContent.addView(backupButton(), rowSpacing())
         settingsContent.addView(restoreButton(), rowSpacing())
@@ -713,8 +733,8 @@ class MainActivity : Activity() {
         )
 
         settingsContent.addView(sectionHeader("About"))
-        settingsContent.addView(settingStatRow("Version", "0.2.2 Alpha"))
-        settingsContent.addView(settingStatRow("Build", "Development 04"))
+        settingsContent.addView(settingStatRow("Version", "0.2.3 Alpha"))
+        settingsContent.addView(settingStatRow("Build", "Development 05"))
         settingsContent.addView(settingStatRow("Theme", "Dark Forest"))
         settingsContent.addView(settingStatRow("Layout", "Physical Case Grid"))
     }
@@ -2202,6 +2222,65 @@ class MainActivity : Activity() {
     }
 
     /**
+     * Pulls a dominant accent color from artwork: averages the pixels
+     * weighted by saturation, blends the result toward the GameRack theme
+     * accent so it stays on-brand, then clamps brightness into a readable
+     * band. Used by the Accent Colors details style.
+     */
+    private fun extractAccentColor(source: Bitmap): Int {
+        val size = 12
+        val small = Bitmap.createScaledBitmap(source, size, size, true)
+        val pixels = IntArray(size * size)
+        small.getPixels(pixels, 0, size, 0, 0, size, size)
+        small.recycle()
+
+        var r = 0f
+        var g = 0f
+        var b = 0f
+        var weight = 0f
+        val hsv = FloatArray(3)
+        pixels.forEach { color ->
+            Color.colorToHSV(color, hsv)
+            if (hsv[2] < 0.08f) return@forEach
+            val pixelWeight = 0.15f + hsv[1] * 1.5f
+            r += Color.red(color) * pixelWeight
+            g += Color.green(color) * pixelWeight
+            b += Color.blue(color) * pixelWeight
+            weight += pixelWeight
+        }
+        if (weight <= 0f) return UiColors.accent
+
+        val blended = blendColors(
+            Color.rgb(
+                (r / weight).toInt().coerceIn(0, 255),
+                (g / weight).toInt().coerceIn(0, 255),
+                (b / weight).toInt().coerceIn(0, 255)
+            ),
+            UiColors.accent,
+            0.45f
+        )
+        Color.colorToHSV(blended, hsv)
+        hsv[2] = hsv[2].coerceIn(0.5f, 0.85f)
+        return Color.HSVToColor(hsv)
+    }
+
+    private fun blendColors(first: Int, second: Int, secondRatio: Float): Int {
+        val inv = 1f - secondRatio
+        return Color.rgb(
+            (Color.red(first) * inv + Color.red(second) * secondRatio).toInt(),
+            (Color.green(first) * inv + Color.green(second) * secondRatio).toInt(),
+            (Color.blue(first) * inv + Color.blue(second) * secondRatio).toInt()
+        )
+    }
+
+    private fun textColorOn(background: Int): Int {
+        val luminance = 0.299f * Color.red(background) +
+            0.587f * Color.green(background) +
+            0.114f * Color.blue(background)
+        return if (luminance > 150f) UiColors.background else Color.WHITE
+    }
+
+    /**
      * Lightweight blur for backdrop artwork: downsamples the bitmap and
      * scales it back up with bilinear filtering. Cheap on low-end phones
      * and keeps the focus on the sharp game case in front of it. Returns a
@@ -2245,6 +2324,7 @@ class MainActivity : Activity() {
                 applyRoundedOutline(this, 8)
                 background = buildCaseBackground(8)
                 foreground = ui.rounded(Color.TRANSPARENT, 8, UiColors.border, 1)
+                elevation = ui.dp(10).toFloat()
                 addView(
                     ImageView(this@MainActivity).apply {
                         scaleType = ImageView.ScaleType.CENTER_CROP
@@ -2306,6 +2386,8 @@ class MainActivity : Activity() {
 
         lateinit var dialog: AlertDialog
 
+        var playButton: TextView? = null
+
         val buttons = ui.row().apply {
             setPadding(0, ui.dp(22), 0, ui.dp(22))
         }
@@ -2317,6 +2399,7 @@ class MainActivity : Activity() {
             background = ui.rounded(UiColors.accent)
             setTextColor(UiColors.background)
         }
+        playButton = play
 
         buttons.addView(play, LinearLayout.LayoutParams(0, ui.dp(50), 1f))
         buttons.addView(
@@ -2375,8 +2458,8 @@ class MainActivity : Activity() {
 
         if (game.backgroundPath.isNotBlank()) {
             // Full-window backdrop: the chosen artwork fills the whole details
-            // dialog behind the case, buttons and description as a blurred,
-            // glossy layer. Focus stays on the sharp game case in front.
+            // dialog behind the case, buttons and description. How it is
+            // treated depends on the details style picked in Settings.
             val root = FrameLayout(this).apply {
                 applyRoundedOutline(this, 22)
                 clipToOutline = true
@@ -2394,36 +2477,73 @@ class MainActivity : Activity() {
                     ViewGroup.LayoutParams.MATCH_PARENT
                 )
             )
+
+            val scrimView = View(this)
             root.addView(
-                View(this).apply {
-                    background = GradientDrawable(
+                scrimView,
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+            )
+
+            val glossView = View(this)
+            root.addView(
+                glossView,
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+            )
+
+            fun applyStaticLayers() {
+                glossView.background = when (detailsStyle) {
+                    DETAILS_STYLE_GLOSS -> GradientDrawable(
+                        GradientDrawable.Orientation.TL_BR,
+                        intArrayOf(
+                            Color.argb(70, 255, 255, 255),
+                            Color.argb(12, 255, 255, 255),
+                            Color.argb(0, 255, 255, 255),
+                            Color.argb(24, 255, 255, 255)
+                        )
+                    )
+
+                    else -> GradientDrawable(
                         GradientDrawable.Orientation.TL_BR,
                         intArrayOf(
                             Color.argb(26, 255, 255, 255),
                             Color.argb(0, 255, 255, 255)
                         )
                     )
-                },
-                FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.MATCH_PARENT
-                )
-            )
-            root.addView(
-                View(this).apply {
-                    background = GradientDrawable(
+                }
+
+                if (detailsStyle != DETAILS_STYLE_ACCENT) {
+                    scrimView.background = GradientDrawable(
+                        GradientDrawable.Orientation.TOP_BOTTOM,
+                        if (detailsStyle == DETAILS_STYLE_GLOSS) {
+                            intArrayOf(
+                                Color.argb(110, 18, 22, 19),
+                                Color.argb(225, 18, 22, 19)
+                            )
+                        } else {
+                            intArrayOf(
+                                Color.argb(95, 18, 22, 19),
+                                Color.argb(235, 18, 22, 19)
+                            )
+                        }
+                    )
+                } else {
+                    // Accent style paints the scrim when the artwork loads.
+                    scrimView.background = GradientDrawable(
                         GradientDrawable.Orientation.TOP_BOTTOM,
                         intArrayOf(
                             Color.argb(95, 18, 22, 19),
                             Color.argb(235, 18, 22, 19)
                         )
                     )
-                },
-                FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.MATCH_PARENT
-                )
-            )
+                }
+            }
+            applyStaticLayers()
 
             val scroll = ScrollView(this).apply {
                 setBackgroundColor(Color.TRANSPARENT)
@@ -2438,8 +2558,29 @@ class MainActivity : Activity() {
             )
 
             fun applyBackdrop(bitmap: Bitmap) {
-                backdropImage.setImageBitmap(buildBlurredBackdrop(bitmap))
+                backdropImage.setImageBitmap(
+                    if (detailsStyle == DETAILS_STYLE_GLOSS) {
+                        bitmap
+                    } else {
+                        buildBlurredBackdrop(bitmap)
+                    }
+                )
                 backdropImage.visibility = View.VISIBLE
+
+                if (detailsStyle == DETAILS_STYLE_ACCENT) {
+                    val accent = extractAccentColor(bitmap)
+                    scrimView.background = GradientDrawable(
+                        GradientDrawable.Orientation.TOP_BOTTOM,
+                        intArrayOf(
+                            Color.argb(120, Color.red(accent), Color.green(accent), Color.blue(accent)),
+                            Color.argb(228, Color.red(accent), Color.green(accent), Color.blue(accent))
+                        )
+                    )
+                    playButton?.let { btn ->
+                        btn.background = ui.rounded(accent, 10)
+                        btn.setTextColor(textColorOn(accent))
+                    }
+                }
             }
 
             val backdropPath = game.backgroundPath
@@ -2827,6 +2968,58 @@ class MainActivity : Activity() {
                 store.saveGames(games)
                 refreshLibrary()
             }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun showDetailsStyleDialog() {
+        var dialog: AlertDialog? = null
+
+        val container = ui.column().apply {
+            setPadding(ui.dp(20), ui.dp(10), ui.dp(20), ui.dp(6))
+        }
+
+        DETAILS_STYLE_LABELS.forEachIndexed { index, label ->
+            val selected = index == detailsStyle
+            val card = ui.column().apply {
+                setPadding(ui.dp(14), ui.dp(12), ui.dp(14), ui.dp(12))
+                background = if (selected) {
+                    ui.selectableRounded(UiColors.muted, 12, UiColors.accent, 2)
+                } else {
+                    ui.selectableRounded(UiColors.surface, 12, UiColors.border, 1)
+                }
+                isClickable = true
+                isFocusable = true
+                setOnClickListener {
+                    dialog?.dismiss()
+                    detailsStyle = index
+                    store.saveDetailsStyle(index)
+                    renderSettingsContent()
+                    message("Details style: $label")
+                }
+            }
+            card.addView(
+                ui.label(label, 15f, if (selected) UiColors.accent else UiColors.primary, true)
+            )
+            card.addView(
+                ui.label(DETAILS_STYLE_DESCRIPTIONS[index], 12f, UiColors.secondary).apply {
+                    setPadding(0, ui.dp(4), 0, 0)
+                }
+            )
+            container.addView(
+                card,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    topMargin = if (index == 0) 0 else ui.dp(10)
+                }
+            )
+        }
+
+        dialog = AlertDialog.Builder(this)
+            .setTitle("Game details style")
+            .setView(container)
             .setNegativeButton("Cancel", null)
             .show()
     }

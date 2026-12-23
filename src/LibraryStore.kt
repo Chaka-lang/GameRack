@@ -13,6 +13,7 @@ class LibraryStore(context: Context) {
         const val KEY_SORT_MODE = "sort_mode"
         const val KEY_GRID_COLUMNS = "grid_columns"
         const val KEY_WALLPAPER = "wallpaper_path"
+        const val KEY_DETAILS_STYLE = "details_style"
     }
 
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -92,5 +93,13 @@ class LibraryStore(context: Context) {
 
     fun clearWallpaper() {
         prefs.edit().remove(KEY_WALLPAPER).apply()
+    }
+
+    fun loadDetailsStyle(): Int {
+        return prefs.getInt(KEY_DETAILS_STYLE, DETAILS_STYLE_DEFAULT).coerceIn(0, 2)
+    }
+
+    fun saveDetailsStyle(style: Int) {
+        prefs.edit().putInt(KEY_DETAILS_STYLE, style.coerceIn(0, 2)).apply()
     }
 }

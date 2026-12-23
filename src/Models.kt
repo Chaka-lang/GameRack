@@ -123,6 +123,22 @@ enum class HeaderIcon {
     LIBRARY, HEART, GEAR
 }
 
+const val DETAILS_STYLE_DEFAULT = 0
+const val DETAILS_STYLE_GLOSS = 1
+const val DETAILS_STYLE_ACCENT = 2
+
+val DETAILS_STYLE_LABELS = listOf(
+    "Dark Forest (default)",
+    "Gloss & Shadow",
+    "Accent Colors"
+)
+
+val DETAILS_STYLE_DESCRIPTIONS = listOf(
+    "Blurred artwork with the standard dark green fade. The original GameRack look.",
+    "Sharp artwork with a glossy shine sweep and a deep drop shadow under the case.",
+    "Backdrop and Play button tinted with the game's dominant artwork color."
+)
+
 data class Game(
     val id: String,
     val entryType: EntryType,
