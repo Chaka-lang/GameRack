@@ -29,6 +29,8 @@ object CoverManager {
     private const val TARGET_BG_WIDTH = 720
     private const val TARGET_BG_HEIGHT = 1280
     private const val BG_JPEG_QUALITY = 85
+    private const val BG_MAX_SIDE = 1440
+    private const val BG_QUALITY = 90
     private const val MAX_IMAGE_BYTES = 60L * 1024L * 1024L
     const val BACKGROUND_FILE_PREFIX = "bg_"
     const val WALLPAPER_FILE_PREFIX = "wp_"
@@ -115,7 +117,8 @@ object CoverManager {
             targetWidth = TARGET_WIDTH,
             targetHeight = TARGET_HEIGHT,
             quality = JPEG_QUALITY,
-            previousPath = previousPath
+            previousPath = previousPath,
+            cropToFit = true
         )
     }
 
@@ -130,10 +133,11 @@ object CoverManager {
             sourceUri = sourceUri,
             filePrefix = BACKGROUND_FILE_PREFIX,
             gameId = gameId,
-            targetWidth = TARGET_BG_WIDTH,
-            targetHeight = TARGET_BG_HEIGHT,
-            quality = BG_JPEG_QUALITY,
-            previousPath = previousPath
+            targetWidth = BG_MAX_SIDE,
+            targetHeight = BG_MAX_SIDE,
+            quality = BG_QUALITY,
+            previousPath = previousPath,
+            cropToFit = false
         )
     }
 
@@ -147,10 +151,11 @@ object CoverManager {
             sourceUri = sourceUri,
             filePrefix = WALLPAPER_FILE_PREFIX,
             gameId = "library_wallpaper",
-            targetWidth = TARGET_BG_WIDTH,
-            targetHeight = TARGET_BG_HEIGHT,
-            quality = BG_JPEG_QUALITY,
-            previousPath = previousPath
+            targetWidth = BG_MAX_SIDE,
+            targetHeight = BG_MAX_SIDE,
+            quality = BG_QUALITY,
+            previousPath = previousPath,
+            cropToFit = false
         )
     }
 
@@ -200,7 +205,8 @@ object CoverManager {
         targetWidth: Int,
         targetHeight: Int,
         quality: Int,
-        previousPath: String
+        previousPath: String,
+        cropToFit: Boolean
     ): String? {
         val imageBytes = readImageBytes(context, sourceUri) ?: return null
         return saveImageBytesResized(
@@ -211,7 +217,8 @@ object CoverManager {
             targetWidth = targetWidth,
             targetHeight = targetHeight,
             quality = quality,
-            previousPath = previousPath
+            previousPath = previousPath,
+            cropToFit = cropToFit
         )
     }
 
@@ -223,7 +230,8 @@ object CoverManager {
         targetWidth: Int,
         targetHeight: Int,
         quality: Int,
-        previousPath: String
+        previousPath: String,
+        cropToFit: Boolean
     ): String? {
         if (imageBytes.isEmpty()) return null
 
@@ -270,7 +278,8 @@ object CoverManager {
             filePrefix = filePrefix,
             targetWidth = targetWidth,
             targetHeight = targetHeight,
-            quality = quality
+            quality = quality,
+            cropToFit = cropToFit
         )
     }
 
@@ -288,7 +297,8 @@ object CoverManager {
             targetWidth = TARGET_WIDTH,
             targetHeight = TARGET_HEIGHT,
             quality = JPEG_QUALITY,
-            previousPath = previousPath
+            previousPath = previousPath,
+            cropToFit = true
         )
     }
 
@@ -310,7 +320,8 @@ object CoverManager {
         filePrefix: String,
         targetWidth: Int,
         targetHeight: Int,
-        quality: Int
+        quality: Int,
+        cropToFit: Boolean
     ): String? {
         val coversDir = File(context.filesDir, COVERS_DIR_NAME)
         if (!coversDir.exists() && !coversDir.mkdirs()) {
@@ -337,27 +348,48 @@ object CoverManager {
                 decoded.recycle()
             }
 
-            output = Bitmap.createBitmap(targetWidth, targetHeight, Bitmap.Config.ARGB_8888)
+            val srcW = rotated.width.toFloat()
+            val srcH = rotated.height.toFloat()
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG)
+
+            var outWidth: Int
+            var outHeight: Int
+            var srcRect: Rect? = null
+
+            if (cropToFit) {
+                // Covers: center-crop to the exact target aspect (2:3).
+                outWidth = targetWidth
+                outHeight = targetHeight
+                val targetAspect = targetWidth.toFloat() / targetHeight.toFloat()
+                val srcAspect = srcW / srcH
+                srcRect = if (srcAspect > targetAspect) {
+                    val cropW = (srcH * targetAspect).toInt().coerceIn(1, rotated.width)
+                    val left = ((rotated.width - cropW) / 2).coerceIn(0, rotated.width - cropW)
+                    Rect(left, 0, left + cropW, rotated.height)
+                } else {
+                    val cropH = (srcW / targetAspect).toInt().coerceIn(1, rotated.height)
+                    val top = ((rotated.height - cropH) / 2).coerceIn(0, rotated.height - cropH)
+                    Rect(0, top, rotated.width, top + cropH)
+                }
+            } else {
+                // Backdrops/wallpaper: keep the original aspect ratio, only
+                // downscale so the longest side fits within the caps. The
+                // display view does any cropping, so nothing gets zoomed in
+                // or degraded before it is shown.
+                val scale = minOf(
+                    1f,
+                    targetWidth.toFloat() / maxOf(srcW, srcH),
+                    targetHeight.toFloat() / maxOf(srcW, srcH)
+                )
+                outWidth = (srcW * scale).toInt().coerceAtLeast(1)
+                outHeight = (srcH * scale).toInt().coerceAtLeast(1)
+            }
+
+            output = Bitmap.createBitmap(outWidth, outHeight, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(output)
             canvas.drawColor(UiColors.cardGradBot)
 
-            val srcW = rotated.width.toFloat()
-            val srcH = rotated.height.toFloat()
-            val targetAspect = targetWidth.toFloat() / targetHeight.toFloat()
-            val srcAspect = srcW / srcH
-
-            val srcRect = if (srcAspect > targetAspect) {
-                val cropW = (srcH * targetAspect).toInt().coerceIn(1, rotated.width)
-                val left = ((rotated.width - cropW) / 2).coerceIn(0, rotated.width - cropW)
-                Rect(left, 0, left + cropW, rotated.height)
-            } else {
-                val cropH = (srcW / targetAspect).toInt().coerceIn(1, rotated.height)
-                val top = ((rotated.height - cropH) / 2).coerceIn(0, rotated.height - cropH)
-                Rect(0, top, rotated.width, top + cropH)
-            }
-
-            val dstRect = Rect(0, 0, targetWidth, targetHeight)
-            val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG)
+            val dstRect = Rect(0, 0, outWidth, outHeight)
             canvas.drawBitmap(rotated, srcRect, dstRect, paint)
 
             FileOutputStream(tempFile).use { out ->
