@@ -128,15 +128,15 @@ const val DETAILS_STYLE_GLOSS = 1
 const val DETAILS_STYLE_ACCENT = 2
 
 val DETAILS_STYLE_LABELS = listOf(
-    "Dark Forest (default)",
-    "Gloss & Shadow",
-    "Accent Colors"
+    "Dark Forest",
+    "Nova Wave",
+    "Green Pulse"
 )
 
 val DETAILS_STYLE_DESCRIPTIONS = listOf(
-    "Standard dark green details window. The original GameRack look.",
-    "Glossy shine on the cover and a deep drop shadow under the case.",
-    "Window and Play button tinted with the cover's dominant color."
+    "Deep green window with layered pine silhouettes, soft mist and a faint moon glow. The original GameRack look.",
+    "Play-inspired deep blue window with glowing waves and floating face-button shapes, plus a glossy cover shine.",
+    "Xbox-inspired green waves and button glyphs, tinted by the cover's dominant color."
 )
 
 data class Game(
