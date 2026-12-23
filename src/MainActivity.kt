@@ -12,6 +12,7 @@ import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.MediaStore
 import android.text.Editable
 import android.text.InputFilter
 import android.text.TextUtils
@@ -712,8 +713,8 @@ class MainActivity : Activity() {
         )
 
         settingsContent.addView(sectionHeader("About"))
-        settingsContent.addView(settingStatRow("Version", "0.2.0 Alpha"))
-        settingsContent.addView(settingStatRow("Build", "Development 02"))
+        settingsContent.addView(settingStatRow("Version", "0.2.1 Alpha"))
+        settingsContent.addView(settingStatRow("Build", "Development 03"))
         settingsContent.addView(settingStatRow("Theme", "Dark Forest"))
         settingsContent.addView(settingStatRow("Layout", "Physical Case Grid"))
     }
@@ -825,15 +826,7 @@ class MainActivity : Activity() {
     }
 
     private fun startWallpaperPicker() {
-        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-            addCategory(Intent.CATEGORY_OPENABLE)
-            type = "image/*"
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-        try {
-            @Suppress("DEPRECATION")
-            startActivityForResult(intent, REQ_PICK_WALLPAPER)
-        } catch (_: Exception) {
+        launchImagePicker(REQ_PICK_WALLPAPER) {
             message("Image picker unavailable.")
         }
     }
@@ -887,15 +880,7 @@ class MainActivity : Activity() {
 
     private fun startBackgroundPicker(game: Game) {
         pendingBackgroundGameId = game.id
-        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-            addCategory(Intent.CATEGORY_OPENABLE)
-            type = "image/*"
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-        try {
-            @Suppress("DEPRECATION")
-            startActivityForResult(intent, REQ_PICK_BG_IMAGE)
-        } catch (_: Exception) {
+        launchImagePicker(REQ_PICK_BG_IMAGE) {
             pendingBackgroundGameId = null
             message("Image picker unavailable.")
         }
@@ -1550,17 +1535,55 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun startCoverPicker(game: Game) {
-        pendingCoverGameId = game.id
-        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+    /**
+     * Picks artwork through the system photo picker on Android 13+, which
+     * unifies the phone's gallery apps (stock gallery, Google Photos and
+     * others) in one searchable place. Falls back to the classic document
+     * picker on older Androids or when the photo picker is unavailable.
+     * JPEG, PNG, WebP, HEIC and GIF are all accepted.
+     */
+    private fun buildImagePickerIntent(): Intent {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            Intent(MediaStore.ACTION_PICK_IMAGES).apply {
+                type = "image/*"
+            }
+        } else {
+            buildDocumentImagePickerIntent()
+        }
+    }
+
+    private fun buildDocumentImagePickerIntent(): Intent {
+        return Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = "image/*"
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
+    }
+
+    private fun launchImagePicker(requestCode: Int, onUnavailable: () -> Unit) {
         try {
             @Suppress("DEPRECATION")
-            startActivityForResult(intent, REQ_PICK_COVER_IMAGE)
+            startActivityForResult(buildImagePickerIntent(), requestCode)
         } catch (_: Exception) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                try {
+                    @Suppress("DEPRECATION")
+                    startActivityForResult(
+                        buildDocumentImagePickerIntent(),
+                        requestCode
+                    )
+                } catch (_: Exception) {
+                    onUnavailable()
+                }
+            } else {
+                onUnavailable()
+            }
+        }
+    }
+
+    private fun startCoverPicker(game: Game) {
+        pendingCoverGameId = game.id
+        launchImagePicker(REQ_PICK_COVER_IMAGE) {
             pendingCoverGameId = null
             message("Image picker unavailable.")
         }
@@ -2178,6 +2201,23 @@ class MainActivity : Activity() {
         }
     }
 
+    /**
+     * Lightweight blur for backdrop artwork: downsamples the bitmap and
+     * scales it back up with bilinear filtering. Cheap on low-end phones
+     * and keeps the focus on the sharp game case in front of it.
+     */
+    private fun buildBlurredBackdrop(source: Bitmap): Bitmap {
+        val targetHeight = (source.height / 8).coerceIn(16, 160)
+        val ratio = targetHeight.toFloat() / source.height.toFloat()
+        val targetWidth = (source.width * ratio).toInt().coerceAtLeast(1)
+        val small = Bitmap.createScaledBitmap(source, targetWidth, targetHeight, true)
+        val blurred = Bitmap.createScaledBitmap(small, source.width, source.height, true)
+        if (blurred !== small) {
+            small.recycle()
+        }
+        return blurred
+    }
+
     private fun openGame(game: Game) {
         val content = ui.column().apply {
             gravity = Gravity.CENTER_HORIZONTAL
@@ -2189,10 +2229,26 @@ class MainActivity : Activity() {
         fun showBanner(bitmap: Bitmap) {
             if (isFinishing || isDestroyed) return
             bannerHost.removeAllViews()
+
             bannerHost.addView(
                 ImageView(this@MainActivity).apply {
                     scaleType = ImageView.ScaleType.CENTER_CROP
-                    setImageBitmap(bitmap)
+                    setImageBitmap(buildBlurredBackdrop(bitmap))
+                },
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+            )
+            bannerHost.addView(
+                View(this@MainActivity).apply {
+                    background = GradientDrawable(
+                        GradientDrawable.Orientation.TL_BR,
+                        intArrayOf(
+                            Color.argb(30, 255, 255, 255),
+                            Color.argb(0, 255, 255, 255)
+                        )
+                    )
                 },
                 FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
@@ -2203,7 +2259,10 @@ class MainActivity : Activity() {
                 View(this@MainActivity).apply {
                     background = GradientDrawable(
                         GradientDrawable.Orientation.TOP_BOTTOM,
-                        intArrayOf(Color.TRANSPARENT, Color.argb(175, 18, 22, 19))
+                        intArrayOf(
+                            Color.argb(70, 18, 22, 19),
+                            Color.argb(185, 18, 22, 19)
+                        )
                     )
                 },
                 FrameLayout.LayoutParams(
@@ -2213,11 +2272,15 @@ class MainActivity : Activity() {
             )
         }
 
-        val bgPath = game.backgroundPath
-        val bgCached = if (bgPath.isNotBlank()) CoverManager.getCachedBitmap(bgPath) else null
+        val bannerPath = game.backgroundPath.ifBlank { game.coverPath }
+        val bannerCached = if (bannerPath.isNotBlank()) {
+            CoverManager.getCachedBitmap(bannerPath)
+        } else {
+            null
+        }
 
         val pageColumn = ui.column()
-        if (bgPath.isNotBlank()) {
+        if (bannerPath.isNotBlank()) {
             pageColumn.addView(
                 bannerHost,
                 LinearLayout.LayoutParams(
@@ -2225,10 +2288,10 @@ class MainActivity : Activity() {
                     ui.dp(150)
                 )
             )
-            if (bgCached != null) {
-                showBanner(bgCached)
+            if (bannerCached != null) {
+                showBanner(bannerCached)
             } else {
-                CoverManager.loadBitmapAsync(this, bgPath, executor) { bitmap ->
+                CoverManager.loadBitmapAsync(this, bannerPath, executor) { bitmap ->
                     if (isFinishing || isDestroyed) return@loadBitmapAsync
                     if (bannerHost.isAttachedToWindow && bitmap != null) {
                         showBanner(bitmap)
@@ -2383,7 +2446,7 @@ class MainActivity : Activity() {
             )
         )
 
-        if (bgPath.isNotBlank()) {
+        if (bannerPath.isNotBlank()) {
             pageColumn.addView(
                 content,
                 LinearLayout.LayoutParams(
@@ -2393,7 +2456,7 @@ class MainActivity : Activity() {
             )
         }
 
-        val scroll = ScrollView(this).apply { addView(if (bgPath.isNotBlank()) pageColumn else content) }
+        val scroll = ScrollView(this).apply { addView(if (bannerPath.isNotBlank()) pageColumn else content) }
         dialog = AlertDialog.Builder(this)
             .setView(scroll)
             .setNegativeButton("Close", null)
@@ -2648,7 +2711,7 @@ class MainActivity : Activity() {
         content.addView(bgSection)
         content.addView(
             ui.label(
-                "Shown behind the game details page. Any image is auto-resized.",
+                "Shown as a blurred backdrop on the details page. JPG & PNG supported, auto-resized.",
                 11f,
                 UiColors.secondary
             ).apply {
