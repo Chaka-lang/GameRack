@@ -726,8 +726,8 @@ class MainActivity : Activity() {
         )
 
         settingsContent.addView(sectionHeader("About"))
-        settingsContent.addView(settingStatRow("Version", "0.2.4 Alpha"))
-        settingsContent.addView(settingStatRow("Build", "Development 06"))
+        settingsContent.addView(settingStatRow("Version", "0.2.5 Alpha"))
+        settingsContent.addView(settingStatRow("Build", "Development 07"))
         settingsContent.addView(settingStatRow("Theme", "Dark Forest"))
         settingsContent.addView(settingStatRow("Layout", "Physical Case Grid"))
     }
@@ -2171,33 +2171,6 @@ class MainActivity : Activity() {
         )
     }
 
-    private fun textColorOn(background: Int): Int {
-        val luminance = 0.299f * Color.red(background) +
-            0.587f * Color.green(background) +
-            0.114f * Color.blue(background)
-        return if (luminance > 150f) UiColors.background else Color.WHITE
-    }
-
-    /**
-     * Lightweight blur for backdrop artwork: downsamples the bitmap and
-     * scales it back up with bilinear filtering. Cheap on low-end phones
-     * and keeps the focus on the sharp game case in front of it. Returns a
-     * half-size bitmap since it sits behind overlays and gets scaled anyway.
-     */
-    private fun buildBlurredBackdrop(source: Bitmap): Bitmap {
-        val smallHeight = (source.height / 6).coerceIn(24, 240)
-        val ratio = smallHeight.toFloat() / source.height.toFloat()
-        val smallWidth = (source.width * ratio).toInt().coerceAtLeast(1)
-        val small = Bitmap.createScaledBitmap(source, smallWidth, smallHeight, true)
-        val outWidth = (source.width / 2).coerceAtLeast(1)
-        val outHeight = (source.height / 2).coerceAtLeast(1)
-        val blurred = Bitmap.createScaledBitmap(small, outWidth, outHeight, true)
-        if (blurred !== small) {
-            small.recycle()
-        }
-        return blurred
-    }
-
     private fun openGame(game: Game) {
         val content = ui.column().apply {
             setPadding(ui.dp(22), ui.dp(24), ui.dp(22), ui.dp(22))
@@ -2446,45 +2419,54 @@ class MainActivity : Activity() {
             .create()
         dialog.show()
 
+        fun applyThemedWindow(accent: Int) {
+            dialog.window?.setBackgroundDrawable(
+                DetailsThemes.windowBackground(detailsStyle, accent, ui.dp(22))
+            )
+            playButton?.let { btn ->
+                btn.background = ui.rounded(
+                    DetailsThemes.playButtonColor(detailsStyle, accent),
+                    10
+                )
+                btn.setTextColor(
+                    DetailsThemes.playButtonTextColor(detailsStyle, accent)
+                )
+            }
+        }
+
         when (detailsStyle) {
             DETAILS_STYLE_ACCENT -> {
-                // Tint the window and Play button with the cover's dominant
-                // color once the cover art is available.
-                fun applyAccent(accent: Int) {
-                    playButton?.let { btn ->
-                        btn.background = ui.rounded(accent, 10)
-                        btn.setTextColor(textColorOn(accent))
-                    }
-                    val topColor = blendColors(accent, UiColors.background, 0.45f)
-                    dialog.window?.setBackgroundDrawable(
-                        GradientDrawable(
-                            GradientDrawable.Orientation.TOP_BOTTOM,
-                            intArrayOf(topColor, UiColors.background)
-                        ).apply {
-                            cornerRadius = ui.dp(22).toFloat()
-                        }
-                    )
-                }
+                var accent = DetailsThemes.blend(
+                    Color.parseColor("#107C10"),
+                    UiColors.accent,
+                    0.45f
+                )
+                applyThemedWindow(accent)
 
                 if (cached != null) {
-                    applyAccent(extractAccentColor(cached))
+                    accent = DetailsThemes.blend(
+                        extractAccentColor(cached),
+                        Color.parseColor("#107C10"),
+                        0.40f
+                    )
+                    applyThemedWindow(accent)
                 } else if (coverPath.isNotBlank()) {
                     CoverManager.loadBitmapAsync(this, coverPath, executor) { bitmap ->
                         if (isFinishing || isDestroyed) return@loadBitmapAsync
                         if (bitmap != null && dialog.isShowing) {
-                            applyAccent(extractAccentColor(bitmap))
+                            applyThemedWindow(
+                                DetailsThemes.blend(
+                                    extractAccentColor(bitmap),
+                                    Color.parseColor("#107C10"),
+                                    0.40f
+                                )
+                            )
                         }
                     }
                 }
             }
 
-            DETAILS_STYLE_GLOSS -> {
-                dialog.window?.setBackgroundDrawable(ui.rounded(UiColors.background, 22))
-            }
-
-            else -> {
-                dialog.window?.setBackgroundDrawable(ui.rounded(UiColors.surface, 22))
-            }
+            else -> applyThemedWindow(UiColors.accent)
         }
     }
 
