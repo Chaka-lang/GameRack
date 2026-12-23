@@ -713,8 +713,8 @@ class MainActivity : Activity() {
         )
 
         settingsContent.addView(sectionHeader("About"))
-        settingsContent.addView(settingStatRow("Version", "0.2.1 Alpha"))
-        settingsContent.addView(settingStatRow("Build", "Development 03"))
+        settingsContent.addView(settingStatRow("Version", "0.2.2 Alpha"))
+        settingsContent.addView(settingStatRow("Build", "Development 04"))
         settingsContent.addView(settingStatRow("Theme", "Dark Forest"))
         settingsContent.addView(settingStatRow("Layout", "Physical Case Grid"))
     }
@@ -2204,14 +2204,17 @@ class MainActivity : Activity() {
     /**
      * Lightweight blur for backdrop artwork: downsamples the bitmap and
      * scales it back up with bilinear filtering. Cheap on low-end phones
-     * and keeps the focus on the sharp game case in front of it.
+     * and keeps the focus on the sharp game case in front of it. Returns a
+     * half-size bitmap since it sits behind overlays and gets scaled anyway.
      */
     private fun buildBlurredBackdrop(source: Bitmap): Bitmap {
-        val targetHeight = (source.height / 8).coerceIn(16, 160)
-        val ratio = targetHeight.toFloat() / source.height.toFloat()
-        val targetWidth = (source.width * ratio).toInt().coerceAtLeast(1)
-        val small = Bitmap.createScaledBitmap(source, targetWidth, targetHeight, true)
-        val blurred = Bitmap.createScaledBitmap(small, source.width, source.height, true)
+        val smallHeight = (source.height / 6).coerceIn(24, 240)
+        val ratio = smallHeight.toFloat() / source.height.toFloat()
+        val smallWidth = (source.width * ratio).toInt().coerceAtLeast(1)
+        val small = Bitmap.createScaledBitmap(source, smallWidth, smallHeight, true)
+        val outWidth = (source.width / 2).coerceAtLeast(1)
+        val outHeight = (source.height / 2).coerceAtLeast(1)
+        val blurred = Bitmap.createScaledBitmap(small, outWidth, outHeight, true)
         if (blurred !== small) {
             small.recycle()
         }
@@ -2221,83 +2224,7 @@ class MainActivity : Activity() {
     private fun openGame(game: Game) {
         val content = ui.column().apply {
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(ui.dp(22), ui.dp(20), ui.dp(22), ui.dp(22))
-        }
-
-        val bannerHost = FrameLayout(this)
-
-        fun showBanner(bitmap: Bitmap) {
-            if (isFinishing || isDestroyed) return
-            bannerHost.removeAllViews()
-
-            bannerHost.addView(
-                ImageView(this@MainActivity).apply {
-                    scaleType = ImageView.ScaleType.CENTER_CROP
-                    setImageBitmap(buildBlurredBackdrop(bitmap))
-                },
-                FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.MATCH_PARENT
-                )
-            )
-            bannerHost.addView(
-                View(this@MainActivity).apply {
-                    background = GradientDrawable(
-                        GradientDrawable.Orientation.TL_BR,
-                        intArrayOf(
-                            Color.argb(30, 255, 255, 255),
-                            Color.argb(0, 255, 255, 255)
-                        )
-                    )
-                },
-                FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.MATCH_PARENT
-                )
-            )
-            bannerHost.addView(
-                View(this@MainActivity).apply {
-                    background = GradientDrawable(
-                        GradientDrawable.Orientation.TOP_BOTTOM,
-                        intArrayOf(
-                            Color.argb(70, 18, 22, 19),
-                            Color.argb(185, 18, 22, 19)
-                        )
-                    )
-                },
-                FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.MATCH_PARENT
-                )
-            )
-        }
-
-        val bannerPath = game.backgroundPath.ifBlank { game.coverPath }
-        val bannerCached = if (bannerPath.isNotBlank()) {
-            CoverManager.getCachedBitmap(bannerPath)
-        } else {
-            null
-        }
-
-        val pageColumn = ui.column()
-        if (bannerPath.isNotBlank()) {
-            pageColumn.addView(
-                bannerHost,
-                LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ui.dp(150)
-                )
-            )
-            if (bannerCached != null) {
-                showBanner(bannerCached)
-            } else {
-                CoverManager.loadBitmapAsync(this, bannerPath, executor) { bitmap ->
-                    if (isFinishing || isDestroyed) return@loadBitmapAsync
-                    if (bannerHost.isAttachedToWindow && bitmap != null) {
-                        showBanner(bitmap)
-                    }
-                }
-            }
+            setPadding(ui.dp(22), ui.dp(24), ui.dp(22), ui.dp(22))
         }
 
         val mediaHost = FrameLayout(this).apply {
@@ -2446,23 +2373,103 @@ class MainActivity : Activity() {
             )
         )
 
-        if (bannerPath.isNotBlank()) {
-            pageColumn.addView(
-                content,
-                LinearLayout.LayoutParams(
+        if (game.backgroundPath.isNotBlank()) {
+            // Full-window backdrop: the chosen artwork fills the whole details
+            // dialog behind the case, buttons and description as a blurred,
+            // glossy layer. Focus stays on the sharp game case in front.
+            val root = FrameLayout(this).apply {
+                applyRoundedOutline(this, 22)
+                clipToOutline = true
+                setBackgroundColor(UiColors.cardGradBot)
+            }
+
+            val backdropImage = ImageView(this).apply {
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                visibility = View.GONE
+            }
+            root.addView(
+                backdropImage,
+                FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
+                    ViewGroup.LayoutParams.MATCH_PARENT
                 )
             )
-        }
+            root.addView(
+                View(this).apply {
+                    background = GradientDrawable(
+                        GradientDrawable.Orientation.TL_BR,
+                        intArrayOf(
+                            Color.argb(26, 255, 255, 255),
+                            Color.argb(0, 255, 255, 255)
+                        )
+                    )
+                },
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+            )
+            root.addView(
+                View(this).apply {
+                    background = GradientDrawable(
+                        GradientDrawable.Orientation.TOP_BOTTOM,
+                        intArrayOf(
+                            Color.argb(95, 18, 22, 19),
+                            Color.argb(235, 18, 22, 19)
+                        )
+                    )
+                },
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+            )
 
-        val scroll = ScrollView(this).apply { addView(if (bannerPath.isNotBlank()) pageColumn else content) }
-        dialog = AlertDialog.Builder(this)
-            .setView(scroll)
-            .setNegativeButton("Close", null)
-            .create()
-        dialog.show()
-        dialog.window?.setBackgroundDrawable(ui.rounded(UiColors.surface, 22))
+            val scroll = ScrollView(this).apply {
+                setBackgroundColor(Color.TRANSPARENT)
+                addView(content)
+            }
+            root.addView(
+                scroll,
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+            )
+
+            fun applyBackdrop(bitmap: Bitmap) {
+                backdropImage.setImageBitmap(buildBlurredBackdrop(bitmap))
+                backdropImage.visibility = View.VISIBLE
+            }
+
+            val backdropPath = game.backgroundPath
+            val backdropCached = CoverManager.getCachedBitmap(backdropPath)
+            if (backdropCached != null) {
+                applyBackdrop(backdropCached)
+            } else {
+                CoverManager.loadBitmapAsync(this, backdropPath, executor) { bitmap ->
+                    if (isFinishing || isDestroyed) return@loadBitmapAsync
+                    if (bitmap != null && !isFinishing && !isDestroyed) {
+                        applyBackdrop(bitmap)
+                    }
+                }
+            }
+
+            dialog = AlertDialog.Builder(this)
+                .setView(root)
+                .setNegativeButton("Close", null)
+                .create()
+            dialog.show()
+            dialog.window?.setBackgroundDrawable(ui.rounded(Color.TRANSPARENT, 22))
+        } else {
+            val scroll = ScrollView(this).apply { addView(content) }
+            dialog = AlertDialog.Builder(this)
+                .setView(scroll)
+                .setNegativeButton("Close", null)
+                .create()
+            dialog.show()
+            dialog.window?.setBackgroundDrawable(ui.rounded(UiColors.surface, 22))
+        }
     }
 
     private fun launchGame(game: Game) {
