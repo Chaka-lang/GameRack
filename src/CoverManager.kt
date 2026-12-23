@@ -13,6 +13,7 @@ import android.os.Handler
 import android.os.Looper
 import android.util.LruCache
 import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.security.MessageDigest
@@ -28,6 +29,7 @@ object CoverManager {
     private const val TARGET_BG_WIDTH = 720
     private const val TARGET_BG_HEIGHT = 1280
     private const val BG_JPEG_QUALITY = 85
+    private const val MAX_IMAGE_BYTES = 60L * 1024L * 1024L
     const val BACKGROUND_FILE_PREFIX = "bg_"
     const val WALLPAPER_FILE_PREFIX = "wp_"
 
@@ -153,9 +155,42 @@ object CoverManager {
     }
 
     /**
-     * Auto-resizes any picked artwork: downsamples during decode, center-crops
-     * to the target aspect, rotates per EXIF, compresses to JPEG and stores it
-     * inside the private covers directory.
+     * Reads the picked image into memory with a single stream open.
+     *
+     * Some gallery providers (Google Photos, cloud-backed and OEM gallery
+     * apps) fail or return broken streams when opened more than once, so the
+     * old decode-from-stream-twice approach broke every manual image pick.
+     * One snapshot in memory makes JPEG, PNG, WebP, HEIC and GIF picks work
+     * reliably from any picker.
+     */
+    fun readImageBytes(context: Context, sourceUri: Uri): ByteArray? {
+        return try {
+            context.contentResolver.openInputStream(sourceUri)?.use { input ->
+                val buffer = ByteArrayOutputStream()
+                val chunk = ByteArray(64 * 1024)
+                var total = 0L
+                while (true) {
+                    val read = input.read(chunk)
+                    if (read == -1) break
+                    total += read
+                    if (total > MAX_IMAGE_BYTES) return null
+                    buffer.write(chunk, 0, read)
+                }
+                val bytes = buffer.toByteArray()
+                if (bytes.isEmpty()) null else bytes
+            }
+        } catch (_: OutOfMemoryError) {
+            cache.evictAll()
+            null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /**
+     * Auto-resizes any picked artwork: reads it once into memory, downsamples
+     * during decode, center-crops to the target aspect, rotates per EXIF,
+     * compresses to JPEG and stores it inside the private covers directory.
      */
     private fun saveImageResized(
         context: Context,
@@ -167,12 +202,45 @@ object CoverManager {
         quality: Int,
         previousPath: String
     ): String? {
-        val orientation = readExifOrientation(context, sourceUri)
+        val imageBytes = readImageBytes(context, sourceUri) ?: return null
+        return saveImageBytesResized(
+            context = context,
+            imageBytes = imageBytes,
+            filePrefix = filePrefix,
+            gameId = gameId,
+            targetWidth = targetWidth,
+            targetHeight = targetHeight,
+            quality = quality,
+            previousPath = previousPath
+        )
+    }
+
+    private fun saveImageBytesResized(
+        context: Context,
+        imageBytes: ByteArray,
+        filePrefix: String,
+        gameId: String,
+        targetWidth: Int,
+        targetHeight: Int,
+        quality: Int,
+        previousPath: String
+    ): String? {
+        if (imageBytes.isEmpty()) return null
+
+        val orientation = try {
+            ByteArrayInputStream(imageBytes).use { stream ->
+                ExifInterface(stream).getAttributeInt(
+                    ExifInterface.TAG_ORIENTATION,
+                    ExifInterface.ORIENTATION_NORMAL
+                )
+            }
+        } catch (_: Exception) {
+            ExifInterface.ORIENTATION_NORMAL
+        }
+
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         try {
-            context.contentResolver.openInputStream(sourceUri)?.use { stream ->
-                BitmapFactory.decodeStream(stream, null, bounds)
-            } ?: return null
+            BitmapFactory.decodeByteArray(imageBytes, 0, imageBytes.size, bounds)
         } catch (_: Exception) {
             return null
         }
@@ -185,9 +253,7 @@ object CoverManager {
         }
 
         val decoded = try {
-            context.contentResolver.openInputStream(sourceUri)?.use { stream ->
-                BitmapFactory.decodeStream(stream, null, decodeOpts)
-            }
+            BitmapFactory.decodeByteArray(imageBytes, 0, imageBytes.size, decodeOpts)
         } catch (_: OutOfMemoryError) {
             cache.evictAll()
             return null
@@ -214,52 +280,15 @@ object CoverManager {
         gameId: String,
         previousPath: String
     ): String? {
-        if (imageBytes.isEmpty()) return null
-
-        val orientation = try {
-            ByteArrayInputStream(imageBytes).use { stream ->
-                ExifInterface(stream).getAttributeInt(
-                    ExifInterface.TAG_ORIENTATION,
-                    ExifInterface.ORIENTATION_NORMAL
-                )
-            }
-        } catch (_: Exception) {
-            ExifInterface.ORIENTATION_NORMAL
-        }
-
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        try {
-            BitmapFactory.decodeByteArray(imageBytes, 0, imageBytes.size, bounds)
-        } catch (_: Exception) {
-            return null
-        }
-
-        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
-
-        val decodeOpts = BitmapFactory.Options().apply {
-            inSampleSize = computeSampleSize(bounds.outWidth, bounds.outHeight, TARGET_HEIGHT)
-            inPreferredConfig = Bitmap.Config.ARGB_8888
-        }
-
-        val decoded = try {
-            BitmapFactory.decodeByteArray(imageBytes, 0, imageBytes.size, decodeOpts)
-        } catch (_: OutOfMemoryError) {
-            cache.evictAll()
-            return null
-        } catch (_: Exception) {
-            return null
-        } ?: return null
-
-        return cropRotateAndPersist(
+        return saveImageBytesResized(
             context = context,
-            decoded = decoded,
-            orientation = orientation,
-            gameId = gameId,
-            previousPath = previousPath,
+            imageBytes = imageBytes,
             filePrefix = "",
+            gameId = gameId,
             targetWidth = TARGET_WIDTH,
             targetHeight = TARGET_HEIGHT,
-            quality = JPEG_QUALITY
+            quality = JPEG_QUALITY,
+            previousPath = previousPath
         )
     }
 
@@ -428,19 +457,6 @@ object CoverManager {
             null
         } catch (_: Exception) {
             null
-        }
-    }
-
-    private fun readExifOrientation(context: Context, uri: Uri): Int {
-        return try {
-            context.contentResolver.openInputStream(uri)?.use { stream ->
-                ExifInterface(stream).getAttributeInt(
-                    ExifInterface.TAG_ORIENTATION,
-                    ExifInterface.ORIENTATION_NORMAL
-                )
-            } ?: ExifInterface.ORIENTATION_NORMAL
-        } catch (_: Exception) {
-            ExifInterface.ORIENTATION_NORMAL
         }
     }
 
